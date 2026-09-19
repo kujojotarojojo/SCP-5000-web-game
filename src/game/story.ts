@@ -1,13 +1,118 @@
-import { DocumentDef } from '../types';
+/* ============================================================
+ * SCP-5000：绝对排斥 —— 物品 / 档案 / 剧本步骤类型
+ * ============================================================ */
 
-/**
- * 游戏内可收集档案（共 13 篇，集齐前 12 篇并在终局达成条件可解锁第 13 篇真相档案）
- */
-export const DOCUMENTS: DocumentDef[] = [
-  {
+import { G, changeHp, changeSanity, clamp, registerItemKind } from './core';
+
+/* ---------------- 剧本步骤 ---------------- */
+
+export type Dir = 'up' | 'down' | 'left' | 'right';
+
+export interface BattleOpts {
+  canFlee?: boolean;
+  music?: string;
+  introText?: string;
+  noKill?: boolean;        // 无法杀死（细长人影）
+  surviveTurns?: number;   // 坚持N回合即胜
+  resultFlag?: string;     // 结果写入 flags[resultFlag] = kill|spare|flee
+}
+
+export type Step =
+  | { t: 'say'; who?: string; text: string | string[] }
+  | { t: 'choice'; title: string; key?: string; opts: { id: string; label: string; sub?: string; danger?: boolean; locked?: string }[] }
+  | { t: 'flag'; k: string; v?: any }
+  | { t: 'if'; cond: () => boolean; then: Step[]; else?: Step[] }
+  | { t: 'item'; id: string; n?: number }
+  | { t: 'take'; id: string; n?: number }
+  | { t: 'doc'; id: string }
+  | { t: 'hp'; d: number }
+  | { t: 'sanity'; d: number }
+  | { t: 'energy'; d: number }
+  | { t: 'battle'; id: string; enemies: string[]; opts?: BattleOpts }
+  | { t: 'wait'; ms: number }
+  | { t: 'move'; dir: Dir; steps: number }
+  | { t: 'face'; dir: Dir }
+  | { t: 'shake'; ms?: number; power?: number }
+  | { t: 'fade'; out: boolean; ms?: number }
+  | { t: 'flash'; color?: string; ms?: number }
+  | { t: 'map'; id: string; x: number; y: number; dir?: Dir }
+  | { t: 'music'; id: string | null }
+  | { t: 'sfx'; id: string }
+  | { t: 'chapter'; no: string; title: string; sub?: string }
+  | { t: 'ending'; id: 'A' | 'B' }
+  | { t: 'call'; id: string }
+  | { t: 'fn'; fn: () => void };
+
+/* ---------------- 物品 ---------------- */
+
+export interface ItemDef {
+  id: string;
+  name: string;
+  kind: 'consume' | 'key' | 'upgrade';
+  desc: string;
+  use?: () => string;   // 使用反馈文本（消耗品）
+}
+
+export function applyItem(id: string): string | null {
+  const d = ITEMS[id as string];
+  if (!d || !d.use) return null;
+  return d.use();
+}
+
+export const ITEMS: Record<string, ItemDef> = {
+  food: {
+    id: 'food', name: '压缩食品', kind: 'consume',
+    desc: '军用口粮块。口感像粉笔，但能活。回复12生命，+2精神。',
+    use: () => { changeHp(12); changeSanity(2); return '你嚼着口粮块。世界还是那个世界，但胃里暖了一点。生命+12，精神+2。'; },
+  },
+  ration: {
+    id: 'ration', name: '猎人的熏肉', kind: 'consume',
+    desc: '老盖尔熏的兔肉。真正的食物。回复25生命，+5精神。',
+    use: () => { changeHp(25); changeSanity(5); return '咸，柴，香得让人想哭。生命+25，精神+5。'; },
+  },
+  medkit: {
+    id: 'medkit', name: '医疗包', kind: 'consume',
+    desc: '基金会制式医疗包。回复45生命。',
+    use: () => { changeHp(45); return '止血凝胶和止痛剂。疼痛退成了背景音。生命+45。'; },
+  },
+  battery: {
+    id: 'battery', name: '能量电池', kind: 'consume',
+    desc: '为护具充能。能量+50。',
+    use: () => { G.energy = clamp(G.energy + 50, 0, 100); return '生物电储备回升。排斥场功率稳定。能量+50。'; },
+  },
+  sedative: {
+    id: 'sedative', name: '镇静剂', kind: 'consume',
+    desc: '精神抑制剂。你的手不再抖。精神+30。',
+    use: () => { changeSanity(30); return '世界退后半步，噪音变成了音乐。精神+30。'; },
+  },
+  keyW: { id: 'keyW', name: '收容翼钥匙卡', kind: 'key', desc: 'Site-06-3 收容翼的旧门禁卡。属于一位不会再回来的人。' },
+  keyB: { id: 'keyB', name: '权限卡 B', kind: 'key', desc: 'Site-19 B区权限。卡片边缘有咬痕。' },
+  keyA: { id: 'keyA', name: '权限卡 A', kind: 'key', desc: 'Site-19 A区权限。装甲库的门在你面前打开。' },
+  briefcase: { id: 'briefcase', name: 'SCP-055 公文箱', kind: 'key', desc: '它不是球体。你记不住它的其他任何事。在发光的门节点前按 Z 使用：把"过不去"变成"已经过去"。代价：精神-18。' },
+  pendant: { id: 'pendant', name: '布莱特的吊坠', kind: 'key', desc: '一块琥珀色的石头吊坠。握住它的时候，你偶尔能想起自己叫什么。' },
+  armor1: { id: 'armor1', name: '防护层 I', kind: 'upgrade', desc: '附加陶瓷插板。生命上限+10。' },
+  armor2: { id: 'armor2', name: '防护层 II', kind: 'upgrade', desc: '军用复合装甲。生命上限+10，攻击+3。' },
+  calib: { id: 'calib', name: '液压校准模块', kind: 'upgrade', desc: '护具传动系统校准。攻击+3。' },
+};
+
+// 注册类别（addItem 依赖）
+for (const it of Object.values(ITEMS)) registerItemKind(it.id, it.kind);
+
+/* ---------------- 档案（13篇可收集 + 1篇隐藏真相） ---------------- */
+
+export interface DocDef {
+  id: string;
+  title: string;
+  source: string;
+  clearance: string;
+  content: string[];
+}
+
+export const DOCS: Record<string, DocDef> = {
+  doc_manual: {
     id: 'doc_manual',
     title: '绝对排斥护具 · 操作手册（残页）',
-    source: 'Site-06-3 · 收容翼',
+    source: 'Site-06-3 · 原型机库房 B-7',
     clearance: '3级权限',
     content: [
       '……原型机仅供单人穿戴测试。穿戴者将被从"人类"这一概念中被排除——不是隐形，而是更彻底的东西：观察者的大脑会拒绝将你归类为"需要处理的对象"。',
@@ -16,19 +121,18 @@ export const DOCUMENTS: DocumentDef[] = [
       '……紧急协议：若护具损毁，请立刻、立刻、立刻回到人群之中。一个不在世界账本上的人，是无法被任何人拯救的……（此后页面被血渍浸没）',
     ],
   },
-  {
-    id: 'doc_journal1',
-    title: '威尔逊日志 I：第七天',
-    source: '绿水市 · 废弃杂货店',
-    clearance: '私人记录',
+  doc_evac: {
+    id: 'doc_evac',
+    title: 'Site-06-3 疏散日志（终端残片）',
+    source: 'Site-06-3 · 主走廊终端',
+    clearance: '2级权限',
     content: [
-      '我叫皮特罗·威尔逊。基金会特外站点Site-06-3的低权限技师。我维护通风管道、更换滤芯、给D级人员送饭。我以为我了解基金会——它是墙，墙里面是怪物，墙外面是我们。',
-      '一月二日，墙杀了我们。穿黑色作战服的队伍从防爆门里涌进来，臂章是基金会的三箭头。他们杀人的方式不像作战，像作业。有条不紊，面无表情，像在清点库存。',
-      '我穿上那套护具活了下来。现在没人能看见我。有时候我觉得这不是隐形——是这个世界单方面忘掉了我。',
-      '如果有人捡到这本日志：往东走。别走主路。别相信任何穿基金会制服的东西。别在夜里发光的地方停留。',
+      '01:47 站点警报升级为黑色。全体职员向地表集合。MTF 抵达——重复，我方 MTF 抵达。',
+      '01:52 他们没有集合我们。他们……这不是疏散。（终端在此处被击穿）',
+      '02:15 如果有人读到这个：别去集合点。往低处走。B 区库房有旧原型机。愿上帝保佑我们所有——',
     ],
   },
-  {
+  doc_o5: {
     id: 'doc_o5',
     title: 'O5 指令 5000-Σ：终止协议',
     source: '护具广播频道 · 全球加密频段',
@@ -42,7 +146,19 @@ export const DOCUMENTS: DocumentDef[] = [
       '——O5-1，代表监督者议会',
     ],
   },
-  {
+  doc_journal1: {
+    id: 'doc_journal1',
+    title: '威尔逊日志 I：第七天',
+    source: '绿水市 · 废弃杂货店',
+    clearance: '私人记录',
+    content: [
+      '我叫皮特罗·威尔逊。基金会特外站点Site-06-3的低权限技师。我维护通风管道、更换滤芯、给D级人员送饭。我以为我了解基金会——它是墙，墙里面是怪物，墙外面是我们。',
+      '一月二日，墙杀了我们。穿黑色作战服的队伍从防爆门里涌进来，臂章是基金会的三箭头。他们杀人的方式不像作战，像作业。有条不紊，面无表情，像在清点库存。',
+      '我穿上那套护具活了下来。现在没人能看见我。有时候我觉得这不是隐形——是这个世界单方面忘掉了我。',
+      '如果有人捡到这本日志：往东走。别走主路。别相信任何穿基金会制服的东西。别在夜里发光的地方停留。',
+    ],
+  },
+  doc_broadcast: {
     id: 'doc_broadcast',
     title: '神秘广播誊本（片段）',
     source: '安全屋 · 修复后的短波电台',
@@ -55,7 +171,7 @@ export const DOCUMENTS: DocumentDef[] = [
       '……皮特罗，如果你在听：对不起。我们只能用你这样的、已经半只脚踏出人类范畴的东西。别回头。（信号中断）',
     ],
   },
-  {
+  doc_pneuma_intro: {
     id: 'doc_pneuma_intro',
     title: '普纽玛计划 · 概览',
     source: 'Site-19 · 数据库终端',
@@ -68,7 +184,7 @@ export const DOCUMENTS: DocumentDef[] = [
       '第四阶段：[权限不足，需5级权限]',
     ],
   },
-  {
+  doc_vote: {
     id: 'doc_vote',
     title: 'O5 议会表决记录 · 摘录',
     source: 'Site-19 · 数据库终端',
@@ -83,11 +199,11 @@ export const DOCUMENTS: DocumentDef[] = [
       '表决结果：赞成12，反对1（O5-8弃权后改为赞成）。通过。',
     ],
   },
-  {
+  doc_pneuma_final: {
     id: 'doc_pneuma_final',
     title: '普纽玛计划 · 最终报告（节选）',
     source: 'Site-19 · 5级终端（已破解）',
-    clearance: '5级权限 · 眼Restrict眼',
+    clearance: '5级权限',
     content: [
       '结构体定性：一个以人类集体无意识为栖息地、以"痛苦"为能量来源的巨型精神寄生体。暂定编号：[数据删除]。鉴于其与人类意识的水乳交融，任何针对它的攻击都等价于对全人类的攻击。',
       '关键发现：该实体并非一直如此强大。对心智圈底层沉积物的分析显示，它在人类拥有"自我意识"之前处于休眠状态。换言之：是人类的心智把它喂大的。',
@@ -95,10 +211,38 @@ export const DOCUMENTS: DocumentDef[] = [
       '附注（O5-1手写）：还有一个我们没写进正式报告里的可能性。心智圈里除了那个东西，还有别的东西。更古老的、蜷缩在人类集体无意识最底层的东西。它没有攻击我们的深潜者——它给他们指了一条路。一条把它和那个东西一起埋掉的路。我们不敢把希望写进官方文件。希望这种东西，留给还在路上的人吧。',
     ],
   },
-  {
+  doc_055: {
+    id: 'doc_055',
+    title: 'SCP-055 收容档案（残片）',
+    source: '不明 · 与公文箱一同出现',
+    clearance: '[无法辨识]',
+    content: [
+      '项目编号：SCP-055。',
+      '项目等级：Keter。',
+      '特殊收容措施：[缺失]。',
+      '描述：SCP-055是一个"逆模因"或者说"自保守密"的实体。任何关于055的信息——它的外观、性质、收容方式——都无法在离开观察后存留于记忆中。你正在阅读这份档案，但你读完的瞬间就会忘记它。',
+      '重要提示：基金会多次在不知情的情况下收容又丢失了SCP-055。唯一被确认的事实是：它不是球体。（这一句你也会忘记。）',
+      '（纸页边缘有一行陌生的潦草字迹：它能抹掉"存在过"这件事本身。所以把它扔进那个洞里，连"它存在过"一起抹掉。两个否定，可能等于一次肯定。——J）',
+    ],
+  },
+  doc_vision: {
+    id: 'doc_vision',
+    title: '细长者视像（威尔逊的记录）',
+    source: '死城 · 异常接触事件',
+    clearance: '私人记录',
+    content: [
+      '（以下文字写于精神极度不稳定的状态，字迹潦草）',
+      '它碰了我的护具。不是攻击——像盲人摸一张脸。然后我"看见"了：',
+      '在心智圈的最底层，有一个蜷缩的、巨大的东西。比那些闪烁的仿制品古老亿万年。它曾经是这个宇宙的原住民，直到那个以痛苦为食的东西鸠占鹊巢，把它压在最下面，用整个人类的心智当镇纸。',
+      '它给深潜者指过路。它给威尔逊——给我？——留过门。它不能说话，因为说话的那个位置被占据了。它只能等，等一个不在世界账本上的人，把一个不被记住的箱子，带进一个不存在于图纸上的洞里。',
+      '基金会管它叫异常，用导弹和直升机打它。可它才是这个星球上最古老的难民。',
+      '（记录中断。下一页是空白，只有一小块压扁的、类似鳞片的半透明物质。）',
+    ],
+  },
+  doc_bright: {
     id: 'doc_bright',
     title: '对前高级研究员"J.布莱特"之访谈记录',
-    source: '废弃珠宝店 · SCP-963 携带者',
+    source: '死城 · 废弃珠宝店',
     clearance: '对话记录',
     content: [
       '威尔逊：你为什么戴着那个吊坠还不摘下来？你知道那是什么。',
@@ -111,35 +255,7 @@ export const DOCUMENTS: DocumentDef[] = [
       '布莱特：那就当这个世界欠我一场体面的谢幕。往前走，皮特罗。别回头。这是我唯一擅长给的建议。',
     ],
   },
-  {
-    id: 'doc_055',
-    title: 'SCP-055 收容档案（残片）',
-    source: '不明 · 与公文包一同出现',
-    clearance: '[无法辨识]',
-    content: [
-      '项目编号：SCP-055。',
-      '项目等级：Keter。',
-      '特殊收容措施：[缺失]。',
-      '描述：SCP-055是一个"逆模因"或者说"自保守密"的实体。任何关于055的信息——它的外观、性质、收容方式——都无法在离开观察后存留于记忆中。你正在阅读这份档案，但你读完的瞬间就会忘记它。',
-      '重要提示：基金会多次在不知情的情况下收容又丢失了SCP-055。唯一被确认的事实是：它不是球体。（这一句你也会忘记。）',
-      '（纸页边缘有一行陌生的潦草字迹：它能抹掉"存在过"这件事本身。所以把它扔进那个洞里，连"它存在过"一起抹掉。两个否定，可能等于一次肯定。——J）',
-    ],
-  },
-  {
-    id: 'doc_vision',
-    title: '细长者视像（威尔逊的记录）',
-    source: '荒野 · 异常接触事件',
-    clearance: '私人记录',
-    content: [
-      '（以下文字写于精神极度不稳定的状态，字迹潦草）',
-      '它碰了我的护具。不是攻击——像盲人摸一张脸。然后我"看见"了：',
-      '在心智圈的最底层，有一个蜷缩的、巨大的东西。比那些闪烁的仿制品古老亿万年。它曾经是这个宇宙的原住民，直到那个以痛苦为食的东西鸠占鹊巢，把它压在最下面，用整个人类的心智当镇纸。',
-      '它给深潜者指过路。它给威尔逊——给我？——留过门。它不能说话，因为说话的那个位置被占据了。它只能等，等一个不在世界账本上的人，把一个不被记住的箱子，带进一个不存在于图纸上的洞里。',
-      '基金会管它叫异常，用导弹和直升机打它。可它才是这个星球上最古老的难民。',
-      '（记录中断。下一页是空白，只有一小块压扁的、类似鳞片的半透明物质。）',
-    ],
-  },
-  {
+  doc_579: {
     id: 'doc_579',
     title: 'SCP-579 档案（重编辑版）',
     source: 'Site-62C · 收容室外终端',
@@ -153,13 +269,13 @@ export const DOCUMENTS: DocumentDef[] = [
       '伦理委员会批注：我们批准了灭世，却始终没敢批准这个方案。因为它的启动条件太苛刻了——需要一个自愿的、被世界遗忘的执行者，与一个反常理的引导信号。现在想来，也许我们不是不敢。我们只是没有资格去希望。——EC-07',
     ],
   },
-  {
+  doc_journal2: {
     id: 'doc_journal2',
     title: '威尔逊最后日志',
     source: 'Site-62C · SCP-579 收容室',
     clearance: '私人记录',
     content: [
-      '我不知道今天几号了。公文包用多了，日历在我脑子里像被撕过的书。',
+      '我不知道今天几号了。公文箱用多了，日历在我脑子里像被撕过的书。',
       '但有几件事我记得很清楚，我要在跳下去之前把它们写下来，写在这里，写在护具的存储器里，万一——万一有人捡到这套破铁皮——',
       '第一：基金会不是叛变了。他们是太尽责了。他们发现了那个吃痛苦的东西，然后用自己的方式执行了收容：把收容间连着整个世界一起炸掉。你不能说他们错了。你只能说他们绝望了。',
       '第二：我不是英雄。我只是一个穿着偷来的护具、脑子里塞满了别人声音的技师。广播里那个声音叫我皮特罗，可我有时候想不起来皮特罗是谁。',
@@ -167,7 +283,7 @@ export const DOCUMENTS: DocumentDef[] = [
       '第四：如果成功了，如果你——某个平行世界的某个你——正在读这段日志，说明有一个世界的皮特罗·威尔逊走得比我远。替我看看那个没有它的天空。就一眼。',
     ],
   },
-  {
+  doc_why: {
     id: 'doc_why',
     title: '「为什么」：最终备忘（真相档案）',
     source: '??? · 集齐全部档案后解锁',
@@ -176,13 +292,18 @@ export const DOCUMENTS: DocumentDef[] = [
       '（这份档案不存在于任何数据库。它只在你集齐所有碎片之后，由护具损毁的存储器自行拼合浮现。）',
       '问题：为什么是皮特罗·威尔逊？一个低权限技师，凭什么穿过屠杀、穿过荒野、穿过整块大陆？',
       '答案：因为排斥护具把他排除出了"人类"的概念——而那个以人类痛苦为食的实体，看不见他。它操纵战争、饥荒与绝望，喂养人类的心智，却唯独漏掉了这个不在账本上的人。它不是没防住他。它是不知道有他。',
-      '蜷缩在心智圈最底层的古老难民也一样。它不能说话，只能向"账本之外"的存在投递信号。广播里的声音、珠宝店里的布莱特、甚至055公文包的出现——你以为那是巧合的路标？那是一个被镇压了亿万年的意识，用尽全力递出的最后一张纸条。',
+      '蜷缩在心智圈最底层的古老难民也一样。它不能说话，只能向"账本之外"的存在投递信号。广播里的声音、珠宝店里的布莱特、甚至055公文箱的出现——你以为那是巧合的路标？那是一个被镇压了亿万年的意识，用尽全力递出的最后一张纸条。',
       '最后的图景：在某个没有毁灭的世界里，基金会回收了一套损毁的排斥护具。护具里有一具尸体——基因比对显示，他叫皮特罗·威尔逊，特外站点Site-06-3的技师。可那个世界的记录显示，威尔逊技师在一月二日那天正常下班，如今活着，只是偶尔会被没有来由的悲伤与既视感击中。',
       '一具尸体的死亡时间无法测定。它似乎不属于任何一条时间线。基金会把它与护具一起火化了，骨灰撒进了大海。',
       '没有人记得发生了什么。这大概就是最好的结局。',
       '为什么？——因为总得有人走到那一步。仅此而已。',
     ],
   },
-];
+};
 
-export const DOC_LIST: string[] = DOCUMENTS.map((d) => d.id);
+export const DOC_COUNT = 13; // 可收集（不含 doc_why）
+
+/** 玩家可读的全部物品名 */
+export function itemNames(): { id: string; name: string; n: number; kind: string }[] {
+  return G.items.map((s) => ({ id: s.id, name: ITEMS[s.id]?.name || s.id, n: s.n, kind: ITEMS[s.id]?.kind || 'consume' }));
+}

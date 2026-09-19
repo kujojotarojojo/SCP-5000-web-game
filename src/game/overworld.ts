@@ -1,0 +1,1094 @@
+/* ============================================================
+ * SCP-5000：绝对排斥 —— 上帝视角探索场景
+ * 移动 / 碰撞 / 视野锥潜行 / 闪烁者雕像 / 探照灯 / 随机遇敌
+ * 剧本运行器 / 对话 / 055节点 / 存档点
+ * ============================================================ */
+
+import {
+  Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng,
+  DialogBox, ChoiceBox, Particles, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
+  addItem, removeItem,
+} from './core';
+import { SPR, drawSprite } from './sprites';
+import { TILES, drawTile } from './tiles';
+import { playMusic, sfx, stopMusic } from './audio';
+import { MapDef, EntityDef, NpcDef } from './maptypes';
+import { MAPS } from './maps';
+import { SCRIPTS, NOTES } from './scripts';
+import { Step, BattleOpts, ITEMS } from './story';
+import { POOLS, ENEMIES } from './enemies';
+import { BattleScene } from './battle';
+
+type Dir = 'up' | 'down' | 'left' | 'right';
+const DIRV: Record<Dir, [number, number]> = {
+  up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
+};
+
+/* ---------------- 场景覆盖层：章节卡 ---------------- */
+class ChapterCard implements Scene {
+  t = 0;
+  done = false;
+  constructor(private no: string, private title: string, private sub: string, private cb: () => void) {}
+  update(dt: number) {
+    this.t += dt;
+    if ((this.t > 1 && Input.pressed('confirm')) || this.t > 6) {
+      if (!this.done) { this.done = true; this.cb(); }
+    }
+  }
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = '#020304';
+    g.fillRect(0, 0, W, H);
+    const a = clamp(this.t / 0.8, 0, 1);
+    g.globalAlpha = a;
+    drawText(g, `—— ${this.no} ——`, W / 2 - 80, 170, PAL.suit, 18, true);
+    drawText(g, this.title, W / 2 - this.title.length * 13, 220, PAL.ui, 28, true);
+    if (this.sub) drawText(g, this.sub, W / 2 - this.sub.length * 7, 268, PAL.uiDim, 14);
+    g.globalAlpha = 1;
+    if (this.t > 1 && Math.floor(this.t * 2) % 2 === 0) {
+      drawText(g, '按 Z 继续', W / 2 - 42, 330, PAL.uiDim, 12);
+    }
+  }
+}
+
+/* ---------------- 场上实体 ---------------- */
+interface OwEntity {
+  def: EntityDef;
+  type: string;
+  x: number; y: number;          // 像素
+  tx: number; ty: number;        // 目标（像素）
+  dir: Dir;
+  wpIdx: number;
+  state: 'patrol' | 'alert' | 'chase';
+  alertT: number;
+  stepT: number;
+  pathIdx: number;
+  caughtCd: number;
+  active: boolean;
+}
+
+/* ---------------- 剧本运行状态 ---------------- */
+interface ScriptState {
+  steps: Step[];
+  i: number;
+  waitT: number;
+  waitBattle: boolean;
+  waitChoice: boolean;
+  autoWalk: { dir: Dir; remaining: number } | null;
+}
+
+export class OverworldScene implements Scene {
+  map!: MapDef;
+  mapId = '';
+  px = 0; py = 0;              // 玩家像素坐标（脚底中心）
+  dir: Dir = 'down';
+  moving = false;
+  animT = 0;
+  camX = 0; camY = 0;
+  dialog = new DialogBox();
+  choice = new ChoiceBox();
+  script: ScriptState | null = null;
+  fade: { t: number; out: boolean; dur: number; cb: (() => void) | null } | null = null;
+  flash: { t: number; dur: number; color: string } | null = null;
+  banner = { text: '', t: 0 };
+  entities: OwEntity[] = [];
+  chargers: { x: number; y: number }[] = [];
+  particles = new Particles();
+  encSteps = 0;
+  shakeT = 0;
+  time = 0;
+  filterLock = false;
+  curMusic = '';
+  hallT = 0;
+  hallX = 0; hallY = 0;
+  stepT = 0;
+
+  constructor(private ctrl: EngineCtrl, mapId: string, tx: number, ty: number, dir: Dir = 'down', bootScript?: string) {
+    this.loadMap(mapId, tx, ty, dir, true);
+    if (bootScript) this.runScript(bootScript);
+  }
+
+  /* ================= 地图加载 ================= */
+
+  loadMap(id: string, tx: number, ty: number, dir: Dir = 'down', silent = false) {
+    this.mapId = id;
+    this.map = MAPS[id];
+    if (!this.map) { this.map = MAPS['s06_vent']; }
+    this.px = tx * TILE + TILE / 2;
+    this.py = ty * TILE + TILE - 6;
+    this.dir = dir;
+    this.entities = [];
+    this.chargers = [];
+    for (const ed of this.map.entities || []) {
+      if (ed.hideIf && G.flags[ed.hideIf]) continue;
+      if (ed.showIf && !G.flags[ed.showIf]) continue;
+      if (this.entDead(ed.id)) continue;
+      this.entities.push({
+        def: ed, type: ed.type,
+        x: ed.x * TILE + TILE / 2, y: ed.y * TILE + TILE - 6,
+        tx: ed.x * TILE + TILE / 2, ty: ed.y * TILE + TILE - 6,
+        dir: 'down', wpIdx: 0, state: 'patrol', alertT: 0, stepT: 0,
+        pathIdx: 0, caughtCd: 0, active: true,
+      });
+    }
+    // 充电桩扫描
+    for (let y = 0; y < this.map.rows.length; y++) {
+      for (let x = 0; x < this.map.rows[y].length; x++) {
+        const l = this.map.legend[this.map.rows[y][x]];
+        if (l?.interact === 'charge') this.chargers.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
+      }
+    }
+    G.map = id; G.x = tx; G.y = ty; G.dir = dir;
+    this.curMusic = this.map.music;
+    this.banner = { text: this.map.name, t: 3 };
+    if (!silent) autoSave();
+    // onEnter 剧本
+    const oe = this.map.onEnter;
+    if (oe && !G.flags['entered_' + id]) {
+      G.flags['entered_' + id] = true;
+      this.runScript(oe);
+    }
+    this.updateCam(true);
+  }
+
+  private entDead(id: string): boolean {
+    const m = this.mapId;
+    return !!(G.flags[`ent_${m}_${id}_kill`] || G.flags[`ent_${m}_${id}_spare`] || G.flags[`ent_${m}_${id}_flee`]);
+  }
+
+  /* ================= 碰撞与格子 ================= */
+
+  legendAt(txp: number, typ: number) {
+    if (typ < 0 || typ >= this.map.rows.length) return null;
+    const row = this.map.rows[typ];
+    if (txp < 0 || txp >= row.length) return null;
+    return this.map.legend[row[txp]] || null;
+  }
+
+  solidAt(txp: number, typ: number): boolean {
+    const l = this.legendAt(txp, typ);
+    if (!l) return true;
+    if (!l.solid) return false;
+    if (l.doorFlag && G.flags[l.doorFlag]) return false;
+    if (l.doorKey && G.flags[`dk_${this.mapId}_${txp}_${typ}`]) return false;
+    return true;
+  }
+
+  private canWalk(x: number, y: number): boolean {
+    const hw = 8, hh = 6;
+    const pts: [number, number][] = [
+      [x - hw, y - hh], [x + hw, y - hh], [x - hw, y + hh], [x + hw, y + hh],
+    ];
+    for (const [qx, qy] of pts) {
+      if (this.solidAt(Math.floor(qx / TILE), Math.floor(qy / TILE))) return false;
+    }
+    // NPC 阻挡
+    for (const n of this.map.npcs || []) {
+      if (n.hideIf && G.flags[n.hideIf]) continue;
+      const nx = n.x * TILE + TILE / 2, ny = n.y * TILE + TILE / 2;
+      if (Math.abs(nx - x) < 20 && Math.abs(ny - (y - 8)) < 18) return false;
+    }
+    return true;
+  }
+
+  get filtering(): boolean {
+    return Input.held.has('filter') && G.energy > 0 && !this.filterLock;
+  }
+
+  /* ================= 主循环 ================= */
+
+  update(dt: number) {
+    this.time += dt;
+    G.playtime += dt;
+    this.particles.update(dt);
+    if (this.banner.t > 0) this.banner.t -= dt;
+    if (this.shakeT > 0) this.shakeT -= dt;
+    if (this.flash) { this.flash.t += dt; if (this.flash.t > this.flash.dur) this.flash = null; }
+
+    // 淡入淡出
+    if (this.fade) {
+      this.fade.t += dt;
+      const p = this.fade.t / this.fade.dur;
+      if (p >= 1) {
+        const cb = this.fade.cb;
+        this.fade = null;
+        if (cb) cb();
+      }
+      return;
+    }
+
+    // 音乐
+    if (this.curMusic) playMusic(this.curMusic);
+    else stopMusic();
+
+    // 剧本运行
+    if (this.script) { this.updateScript(dt); return; }
+    // 对话/选择
+    if (this.choice.active) { this.choice.update(dt); return; }
+    if (this.dialog.active) { this.dialog.update(dt); return; }
+
+    // 菜单
+    if (Input.pressed('menu')) {
+      this.openMenu();
+      return;
+    }
+
+    // 自动行走
+    // （剧本态处理）
+
+    // 认知过滤
+    if (this.filtering) {
+      G.energy = Math.max(0, G.energy - 12 * dt);
+      if (G.energy <= 0) {
+        this.filterLock = true;
+        sfx('warn');
+        this.dialog.open('【警告：生物电储备耗尽。认知过滤强制关闭。等待最低备用电量……】', '护具系统');
+      }
+    } else if (this.filterLock && G.energy > 10) {
+      this.filterLock = false;
+      sfx('filterOn');
+    }
+    if (Input.pressed('filter') && G.energy > 0 && !this.filterLock) sfx('filterOn');
+
+    // 移动
+    let dx = 0, dy = 0;
+    if (Input.held.has('left')) dx -= 1;
+    if (Input.held.has('right')) dx += 1;
+    if (Input.held.has('up')) dy -= 1;
+    if (Input.held.has('down')) dy += 1;
+    this.moving = !!(dx || dy);
+    if (this.moving) {
+      if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
+      if (Math.abs(dx) > Math.abs(dy)) this.dir = dx > 0 ? 'right' : 'left';
+      else this.dir = dy > 0 ? 'down' : 'up';
+      const spd = 112;
+      const nx = this.px + dx * spd * dt;
+      const ny = this.py + dy * spd * dt;
+      if (this.canWalk(nx, this.py)) this.px = nx;
+      if (this.canWalk(this.px, ny)) this.py = ny;
+      this.animT += dt * 7;
+      this.stepT += dt;
+      if (this.stepT > 0.26) {
+        this.stepT = 0;
+        this.onStep();
+      }
+    } else {
+      this.animT = 0;
+    }
+    // 面向切换（不移动时）
+    if (!this.moving) {
+      if (Input.pressed('left')) this.dir = 'left';
+      if (Input.pressed('right')) this.dir = 'right';
+      if (Input.pressed('up')) this.dir = 'up';
+      if (Input.pressed('down')) this.dir = 'down';
+    }
+
+    // 交互
+    if (Input.pressed('confirm')) this.interact();
+
+    // 充电桩
+    for (const c of this.chargers) {
+      if (dist(c.x, c.y, this.px, this.py - 8) < 56 && G.energy < 100) {
+        G.energy = Math.min(100, G.energy + 22 * dt);
+      }
+    }
+
+    // 实体更新
+    this.updateEntities(dt);
+
+    // 触发器
+    this.checkTriggers();
+
+    this.updateCam(false);
+  }
+
+  /* 每走一步 */
+  private onStep() {
+    const l = this.legendAt(Math.floor(this.px / TILE), Math.floor((this.py - 6) / TILE));
+    if (l?.enc && this.map.enc) {
+      this.encSteps++;
+      if (rng() < this.map.enc.rate) {
+        this.encSteps = 0;
+        this.startEncounter();
+      }
+    }
+  }
+
+  private startEncounter() {
+    const pool = POOLS[this.map.enc!.pool] || ['flickerer'];
+    const list: string[] = [];
+    const n = pool.includes('mtf') || pool.includes('elite') ? (rng() < 0.4 ? 2 : 1) : 1;
+    for (let i = 0; i < n; i++) list.push(pool[Math.floor(rng() * pool.length)]);
+    sfx('encounter');
+    this.launchBattle(list, { canFlee: true, music: 'battle' }, null);
+  }
+
+  /* ================= 交互 ================= */
+
+  private frontTile(): { tx: number; ty: number } {
+    const [dx, dy] = DIRV[this.dir];
+    const fx = this.px + dx * TILE * 0.75;
+    const fy = this.py - 10 + dy * TILE * 0.75;
+    return { tx: Math.floor(fx / TILE), ty: Math.floor(fy / TILE) };
+  }
+
+  private interact() {
+    const { tx, ty } = this.frontTile();
+    // NPC
+    for (const n of this.map.npcs || []) {
+      if (n.hideIf && G.flags[n.hideIf]) continue;
+      if (n.showIf && !G.flags[n.showIf]) continue;
+      if (Math.abs(n.x - tx) <= 0 && Math.abs(n.y - ty) <= 0 || (Math.abs(n.x * TILE + TILE / 2 - this.px) < 30 && Math.abs(n.y * TILE + TILE / 2 - (this.py - 10)) < 34)) {
+        if (n.script) { this.runScript(n.script); return; }
+      }
+    }
+    // 门
+    for (const d of this.map.doors || []) {
+      if (d.x === tx && d.y === ty) {
+        if (d.needFlag && !G.flags[d.needFlag]) {
+          this.dialog.open(d.lockedText || '（门锁死了。）', '');
+          sfx('deny');
+          return;
+        }
+        this.transferTo(d.to, d.tx, d.ty);
+        return;
+      }
+    }
+    // 图例交互
+    const l = this.legendAt(tx, ty);
+    if (!l) return;
+    // 需要钥匙的门
+    if (l.doorKey && !G.flags[`dk_${this.mapId}_${tx}_${ty}`]) {
+      if (G.keyItems.includes(l.doorKey)) {
+        G.flags[`dk_${this.mapId}_${tx}_${ty}`] = true;
+        sfx('confirm');
+        this.dialog.open('权限确认。液压门缓缓滑开。', '');
+      } else {
+        sfx('deny');
+        this.dialog.open('（门锁死了。需要更高等级的权限卡。）', '');
+      }
+      return;
+    }
+    if (l.doorFlag && !G.flags[l.doorFlag]) {
+      sfx('deny');
+      this.dialog.open('（门锁死了。也许需要先完成什么。）', '');
+      return;
+    }
+    if (l.interact) this.runToken(l.interact, tx, ty);
+  }
+
+  /* 交互令牌 */
+  private runToken(token: string, tx: number, ty: number) {
+    const pkFlag = `pk_${this.mapId}_${tx}_${ty}`;
+    if (token === 'save') {
+      G.hp = G.maxhp;
+      changeSanity(15);
+      saveGame();
+      autoSave();
+      sfx('save');
+      this.particles.spawn(tx * TILE + TILE / 2, ty * TILE + TILE / 2, 14, PAL.cyan, 40, 2, 0.8);
+      this.dialog.open('* 你把坐标与状态写进护具存储器。【生命全满 · 精神+15 · 已记录】', '');
+      return;
+    }
+    if (token === 'charge') {
+      G.energy = 100;
+      sfx('filterOn');
+      this.dialog.open('* 生物电储备充满。排斥场功率：100%。', '');
+      return;
+    }
+    if (token === 'heal') {
+      G.hp = G.maxhp;
+      changeSanity(10);
+      sfx('heal');
+      this.dialog.open('* 你在床铺上躺了一会儿。没有人守夜，但护具替你睁着眼。【生命全满 · 精神+10】', '');
+      return;
+    }
+    if (token.startsWith('doc:')) {
+      const id = token.slice(4);
+      if (!hasDoc(id)) {
+        addDoc(id);
+        sfx('save');
+        this.dialog.open(`* 档案已存入记录器：《${docTitle(id)}》。可以在菜单里随时阅读。`, '');
+      } else {
+        this.dialog.open('* 你已经读过这份档案。', '');
+      }
+      return;
+    }
+    if (token.startsWith('item:')) {
+      const parts = token.split(':');
+      const id = parts[1];
+      const n = parts[2] ? parseInt(parts[2], 10) : 1;
+      if (G.flags[pkFlag]) {
+        this.dialog.open('* 翻遍了。空了。', '');
+        return;
+      }
+      G.flags[pkFlag] = true;
+      addItem(id, n);
+      sfx('item');
+      this.dialog.open(`* 获得物品：${ITEMS[id]?.name || id} ×${n}。`, '');
+      return;
+    }
+    if (token.startsWith('key:')) {
+      const id = token.slice(4);
+      if (!G.keyItems.includes(id)) {
+        addItem(id);
+        sfx('item');
+        this.dialog.open(`* 获得关键道具：${ITEMS[id]?.name || id}。`, '');
+      } else {
+        this.dialog.open('* 里面已经没有别的了。', '');
+      }
+      return;
+    }
+    if (token.startsWith('upgrade:')) {
+      const id = token.slice(8);
+      if (!G.flags['up_' + id]) {
+        G.flags['up_' + id] = true;
+        addItem(id);
+        sfx('heal');
+        this.dialog.open(`* 安装完成：${ITEMS[id]?.name || id}。护具性能提升。`, '');
+      } else {
+        this.dialog.open('* 已经装上了。', '');
+      }
+      return;
+    }
+    if (token.startsWith('note:')) {
+      const key = token.slice(5);
+      this.dialog.open('* ' + (NOTES[key] || '……'), '');
+      return;
+    }
+    if (token.startsWith('script:')) {
+      const id = token.slice(7);
+      this.runScript(id);
+      return;
+    }
+  }
+
+  /* 场景切换 */
+  private transferTo(mapId: string, tx: number, ty: number) {
+    sfx('confirm');
+    this.fadeOut(() => {
+      this.loadMap(mapId, tx, ty, this.dir);
+      this.fadeIn();
+    });
+  }
+
+  /* ================= 实体逻辑 ================= */
+
+  private updateEntities(dt: number) {
+    const px = this.px, py = this.py - 10;
+    for (let i = this.entities.length - 1; i >= 0; i--) {
+      const e = this.entities[i];
+      if (e.caughtCd > 0) e.caughtCd -= dt;
+
+      if (e.type === 'mtf') {
+        // 视野检测
+        const dxp = px - e.x, dyp = py - e.y;
+        const d = Math.hypot(dxp, dyp);
+        const [fx, fy] = DIRV[e.dir];
+        const conePx = (e.def.cone || 4) * TILE;
+        const facing = (dxp * fx + dyp * fy) / (d || 1);
+        if (e.state === 'patrol' && d < conePx && facing > 0.55) {
+          if (!this.filtering) {
+            e.state = 'alert';
+            e.alertT = 1.0;
+            sfx('warn');
+          }
+        }
+        if (e.state === 'alert') {
+          e.alertT -= dt;
+          if (this.filtering) e.alertT -= dt * 2;
+          if (e.alertT <= 0) {
+            e.state = 'patrol';
+          } else if (e.alertT < 0.4 || d < conePx * 0.7) {
+            e.state = 'chase';
+          }
+        }
+        if (e.state === 'chase') {
+          const spd = (e.def.spd || 1.5) * TILE * 1.5;
+          const a = Math.atan2(py - e.y, px - e.x);
+          const nx = e.x + Math.cos(a) * spd * dt;
+          const ny = e.y + Math.sin(a) * spd * dt;
+          if (this.entCanWalk(nx, e.y)) e.x = nx;
+          if (this.entCanWalk(e.x, ny)) e.y = ny;
+          e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
+          if (this.filtering) {
+            e.alertT -= dt;
+            if (e.alertT < -1.2) e.state = 'patrol';
+          }
+          if (dist(px, py, e.x, e.y) < 26 && e.caughtCd <= 0) {
+            this.entityBattle(e);
+            continue;
+          }
+        } else {
+          // 巡逻
+          const wps = e.def.waypoints || [];
+          if (wps.length) {
+            const wp = wps[e.wpIdx % wps.length];
+            const wx = wp.x * TILE + TILE / 2, wy = wp.y * TILE + TILE - 6;
+            const a = Math.atan2(wy - e.y, wx - e.x);
+            const spd = (e.def.spd || 1.5) * TILE * 0.55;
+            const mvx = Math.cos(a) * spd * dt, mvy = Math.sin(a) * spd * dt;
+            if (this.entCanWalk(e.x + mvx, e.y + mvy)) { e.x += mvx; e.y += mvy; }
+            e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
+            if (dist(wx, wy, e.x, e.y) < 6) e.wpIdx++;
+          }
+        }
+      } else if (e.type === 'flickerer') {
+        // 闪烁者：哭泣天使。玩家迈步且雕像不在玩家视线扇区内时逼近
+        if (this.moving && this.stepT < 0.05) {
+          const dxp = e.x - px, dyp = e.y - py;
+          const d = Math.hypot(dxp, dyp);
+          if (d < TILE * 8) {
+            const [fx, fy] = DIRV[this.dir];
+            const facing = (dxp * fx + dyp * fy) / (d || 1);
+            const inCone = facing > 0.5 && d < TILE * 7;
+            if (!inCone && e.stepT <= 0) {
+              e.stepT = 0.32;
+              const a = Math.atan2(py - e.y, px - e.x);
+              const nx = e.x + Math.sign(Math.cos(a)) * TILE;
+              const ny = e.y + Math.sign(Math.sin(a)) * TILE;
+              if (this.entCanWalk(nx, ny)) { e.x = nx; e.y = ny; }
+              e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
+            }
+          }
+        }
+        e.stepT -= dt;
+        if (dist(px, py, e.x, e.y) < 30 && e.caughtCd <= 0) {
+          this.entityBattle(e);
+          continue;
+        }
+      } else if (e.type === 'light') {
+        // 探照灯
+        const path = e.def.path || [];
+        if (path.length) {
+          const wp = path[e.pathIdx % path.length];
+          const wx = wp.x * TILE + TILE / 2, wy = wp.y * TILE + TILE / 2;
+          const spd = (e.def.spd || 2) * TILE * 0.5;
+          const a = Math.atan2(wy - e.y, wx - e.x);
+          e.x += Math.cos(a) * spd * dt;
+          e.y += Math.sin(a) * spd * dt;
+          if (dist(wx, wy, e.x, e.y) < 10) e.pathIdx++;
+        }
+        const r = e.def.radius || 80;
+        if (dist(px, py, e.x, e.y) < r * 0.82 && e.caughtCd <= 0) {
+          if (this.filtering) {
+            // 过滤中：探照灯"看不见"你
+          } else {
+            e.caughtCd = 5;
+            changeHp(-4);
+            this.shakeT = 0.5;
+            sfx('boom');
+            this.dialog.open('* 探照灯咬住了你。普纽玛透镜后的枪口喷出火光。【生命-4】', '');
+            this.launchBattle(['mtf'], { music: 'battle' }, null);
+            continue;
+          }
+        }
+      }
+    }
+  }
+
+  private entCanWalk(x: number, y: number): boolean {
+    return !this.solidAt(Math.floor(x / TILE), Math.floor((y + 6) / TILE));
+  }
+
+  private entityBattle(e: OwEntity) {
+    e.caughtCd = 6;
+    const enemies = (e.def.battle || 'mtf').split(',');
+    const eid = e.def.id;
+    this.launchBattle(enemies, { canFlee: false, music: 'battle' }, (r) => {
+      G.flags[`ent_${this.mapId}_${eid}_${r === 'kill' ? 'kill' : r === 'spare' ? 'spare' : 'flee'}`] = true;
+      const idx = this.entities.indexOf(e);
+      if (idx >= 0) this.entities.splice(idx, 1);
+      this.particles.spawn(e.x, e.y - 20, 20, r === 'kill' ? '#8f9aa3' : PAL.yellow, 60, 2, 0.9);
+    });
+  }
+
+  /* ================= 战斗发射 ================= */
+
+  private launchBattle(enemies: string[], opts: BattleOpts, onEnd: ((r: string) => void) | null) {
+    const battle = new BattleScene({
+      enemies,
+      opts,
+      ctrl: this.ctrl,
+      onEnd: (r) => {
+        this.ctrl.pop();
+        if (opts.resultFlag) G.flags[opts.resultFlag] = r;
+        if (onEnd) onEnd(r);
+        this.curMusic = this.map.music;
+      },
+      onDeath: () => {
+        this.ctrl.gameOver();
+      },
+    });
+    this.ctrl.push(battle);
+  }
+
+  /* ================= 触发器 ================= */
+
+  private checkTriggers() {
+    const tx = Math.floor(this.px / TILE);
+    const ty = Math.floor((this.py - 8) / TILE);
+    for (const t of this.map.triggers || []) {
+      if (t.hideIf && G.flags[t.hideIf]) continue;
+      if (t.showIf && !G.flags[t.showIf]) continue;
+      const key = `trg_${this.mapId}_${t.id}`;
+      if (t.once && G.flags[key]) continue;
+      const w = t.w || 1, h = t.h || 1;
+      if (tx >= t.x && tx < t.x + w && ty >= t.y && ty < t.y + h) {
+        if (t.once) G.flags[key] = true;
+        if (t.script) this.runScript(t.script);
+        return;
+      }
+    }
+  }
+
+  /* ================= 剧本运行器 ================= */
+
+  runScript(id: string) {
+    const steps = SCRIPTS[id];
+    if (!steps) return;
+    this.script = { steps: [...steps], i: 0, waitT: 0, waitBattle: false, waitChoice: false, autoWalk: null };
+    this.dialog.active = false;
+  }
+
+  private updateScript(dt: number) {
+    const s = this.script!;
+    if (s.waitBattle) return;
+    if (s.autoWalk) {
+      const [dx, dy] = DIRV[s.autoWalk.dir];
+      this.dir = s.autoWalk.dir;
+      const spd = 90;
+      const nx = this.px + dx * spd * dt;
+      const ny = this.py + dy * spd * dt;
+      let moved = false;
+      if (this.canWalk(nx, this.py)) { this.px = nx; moved = true; }
+      if (this.canWalk(this.px, ny)) { this.py = ny; moved = true; }
+      this.animT += dt * 7;
+      if (!moved) s.autoWalk.remaining = 0;
+      const key = s.autoWalk.dir === 'left' || s.autoWalk.dir === 'right' ? 'x' : 'y';
+      const targetPx = (key === 'x' ? this.px : this.py);
+      void targetPx;
+      if (moved) {
+        // 距离步进
+        s.autoWalk.walked = (s.autoWalk.walked || 0) + spd * dt;
+        if (s.autoWalk.walked >= TILE) {
+          s.autoWalk.walked -= TILE;
+          s.autoWalk.remaining -= 1;
+          if (s.autoWalk.remaining <= 0) { s.autoWalk = null; this.animT = 0; }
+        }
+      } else {
+        s.autoWalk = null;
+      }
+      return;
+    }
+    if (s.waitT > 0) { s.waitT -= dt; return; }
+    if (this.choice.active) { this.choice.update(dt); return; }
+    if (this.dialog.active) { this.dialog.update(dt); return; }
+
+    this.stepScript();
+  }
+
+  private stepScript() {
+    const s = this.script!;
+    while (s.i < s.steps.length) {
+      const st = s.steps[s.i++];
+      switch (st.t) {
+        case 'say': {
+          this.dialog.open(st.text, st.who || '', () => this.stepScript());
+          return;
+        }
+        case 'choice': {
+          s.waitChoice = true;
+          this.choice.open(st.title, st.opts, (id) => {
+            if (st.key) G.flags[st.key] = id;
+            G.flags.last_choice = id;
+            this.stepScript();
+          });
+          return;
+        }
+        case 'flag': {
+          G.flags[st.k] = st.v !== undefined ? st.v : true;
+          break;
+        }
+        case 'if': {
+          const branch = st.cond() ? st.then : (st.else || []);
+          s.steps.splice(s.i, 0, ...branch);
+          break;
+        }
+        case 'call': {
+          const sub = SCRIPTS[st.id];
+          if (sub) s.steps.splice(s.i, 0, ...sub);
+          break;
+        }
+        case 'item': { addItem(st.id, st.n || 1); sfx('item'); break; }
+        case 'take': { removeItem(st.id, st.n || 1); break; }
+        case 'doc': {
+          if (!hasDoc(st.id)) { addDoc(st.id); sfx('save'); }
+          break;
+        }
+        case 'hp': { changeHp(st.d); break; }
+        case 'sanity': { changeSanity(st.d); break; }
+        case 'energy': { G.energy = clamp(G.energy + st.d, 0, 100); break; }
+        case 'battle': {
+          s.waitBattle = true;
+          this.launchBattle(st.enemies, st.opts || {}, (r) => {
+            if (st.opts?.resultFlag) G.flags[st.opts.resultFlag] = r;
+            const sc = this.script;
+            if (sc) { sc.waitBattle = false; this.stepScript(); }
+          });
+          return;
+        }
+        case 'wait': { s.waitT = st.ms / 1000; return; }
+        case 'move': {
+          s.autoWalk = { dir: st.dir, remaining: st.steps, walked: 0 } as any;
+          return;
+        }
+        case 'face': { this.dir = st.dir; break; }
+        case 'shake': { this.shakeT = (st.ms || 500) / 1000; break; }
+        case 'fade': {
+          if (st.out) { this.fadeOut(() => this.stepScript()); } else { this.fadeIn(() => this.stepScript()); }
+          return;
+        }
+        case 'flash': {
+          this.flash = { t: 0, dur: (st.ms || 800) / 1000, color: st.color || '#fff' };
+          s.waitT = (st.ms || 800) / 1000;
+          return;
+        }
+        case 'map': {
+          this.fadeOut(() => {
+            this.loadMap(st.id, st.x, st.y, st.dir || this.dir);
+            this.fadeIn(() => this.stepScript());
+          });
+          return;
+        }
+        case 'music': {
+          this.curMusic = st.id || '';
+          break;
+        }
+        case 'sfx': { sfx(st.id); break; }
+        case 'chapter': {
+          this.ctrl.push(new ChapterCard(st.no, st.title, st.sub || '', () => {
+            this.ctrl.pop();
+            this.stepScript();
+          }));
+          return;
+        }
+        case 'ending': {
+          this.script = null;
+          this.ctrl.ending(st.id);
+          return;
+        }
+        case 'fn': { st.fn(); break; }
+      }
+    }
+    // 完成
+    this.script = null;
+  }
+
+  private fadeOut(cb: () => void) {
+    this.fade = { t: 0, out: true, dur: 0.35, cb };
+  }
+  private fadeIn(cb?: () => void) {
+    this.fade = { t: 0, out: false, dur: 0.35, cb: cb || null };
+  }
+
+  /* 菜单（由 engine 提供 MenuScene） */
+  menuHook: (() => void) | null = null;
+  private openMenu() {
+    if (this.menuHook) this.menuHook();
+  }
+
+  /* ================= 相机 ================= */
+
+  private updateCam(snap: boolean) {
+    const mw = this.map.rows[0].length * TILE;
+    const mh = this.map.rows.length * TILE;
+    const tx = clamp(this.px - W / 2, 0, Math.max(0, mw - W));
+    const ty = clamp(this.py - H / 2 - 20, 0, Math.max(0, mh - H));
+    if (snap) { this.camX = tx; this.camY = ty; }
+    else {
+      this.camX = lerp(this.camX, tx, 0.18);
+      this.camY = lerp(this.camY, ty, 0.18);
+    }
+  }
+
+  /* ============================================================
+   * 绘制
+   * ============================================================ */
+
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = PAL.bg;
+    g.fillRect(0, 0, W, H);
+    g.save();
+    let sx = 0, sy = 0;
+    if (this.shakeT > 0) { sx = (rng() - 0.5) * 10; sy = (rng() - 0.5) * 10; }
+    // 低精神抖动
+    if (G.sanity < 25) {
+      sx += (rng() - 0.5) * (25 - G.sanity) * 0.35;
+      sy += (rng() - 0.5) * (25 - G.sanity) * 0.35;
+    }
+    g.translate(Math.round(-this.camX + sx), Math.round(-this.camY + sy));
+
+    const t0x = Math.floor(this.camX / TILE) - 1;
+    const t0y = Math.floor(this.camY / TILE) - 1;
+    const t1x = t0x + W / TILE + 3;
+    const t1y = t0y + H / TILE + 3;
+
+    // 地形层
+    for (let ty = t0y; ty <= t1y; ty++) {
+      for (let tx = t0x; tx <= t1x; tx++) {
+        if (ty < 0 || ty >= this.map.rows.length) continue;
+        const row = this.map.rows[ty];
+        if (tx < 0 || tx >= row.length) continue;
+        const ch = row[tx];
+        const l = this.map.legend[ch];
+        if (l?.tile) drawTile(g, l.tile, tx * TILE, ty * TILE, this.time);
+        else { g.fillStyle = '#000'; g.fillRect(tx * TILE, ty * TILE, TILE, TILE); }
+      }
+    }
+
+    // 道具层（y 排序收集）
+    interface Drawable { y: number; fn: () => void; }
+    const draws: Drawable[] = [];
+
+    // 图例道具
+    for (let ty = t0y; ty <= t1y; ty++) {
+      for (let tx = t0x; tx <= t1x; tx++) {
+        if (ty < 0 || ty >= this.map.rows.length) continue;
+        const row = this.map.rows[ty];
+        if (tx < 0 || tx >= row.length) continue;
+        const ch = row[tx];
+        const l = this.map.legend[ch];
+        if (!l) continue;
+        let propKey = l.prop;
+        if (propKey === 'p_sw_off') {
+          // 开关状态
+          const sw = ch === 'w' ? 1 : ch === 'x' ? 2 : ch === 'y' ? 3 : ch === 'm' ? 0 : 0;
+          if (ch === 'm') propKey = G.flags.maze_switch ? 'p_sw_on' : 'p_sw_off';
+          else propKey = G.flags['sw_on_' + sw] ? 'p_sw_on' : 'p_sw_off';
+        }
+        if (l.doorFlag && G.flags[l.doorFlag]) continue;   // 门已开
+        if (l.doorKey && G.flags[`dk_${this.mapId}_${tx}_${ty}`]) continue;
+        if (propKey && SPR[propKey]) {
+          const key = propKey;
+          const dx = tx * TILE + TILE / 2, dy = ty * TILE + TILE;
+          // 055 节点光晕
+          if (key === 'p_case') {
+            const pulse = 0.5 + Math.sin(this.time * 3) * 0.25;
+            g.globalAlpha = pulse * 0.35;
+            g.fillStyle = PAL.sanity;
+            g.beginPath();
+            g.arc(dx, dy - 14, 22, 0, Math.PI * 2);
+            g.fill();
+            g.globalAlpha = 1;
+          }
+          if (key === 'p_save') {
+            const pulse = 0.4 + Math.sin(this.time * 2.4) * 0.2;
+            g.globalAlpha = pulse * 0.4;
+            g.fillStyle = PAL.cyan;
+            g.beginPath();
+            g.arc(dx, dy - 18, 20, 0, Math.PI * 2);
+            g.fill();
+            g.globalAlpha = 1;
+          }
+          draws.push({ y: dy, fn: () => drawSprite(g, key, dx, dy) });
+        }
+      }
+    }
+
+    // 门（地图门）
+    for (const d of this.map.doors || []) {
+      const dx = d.x * TILE + TILE / 2, dy = d.y * TILE + TILE;
+      draws.push({ y: dy, fn: () => drawSprite(g, 'p_door', dx, dy) });
+    }
+
+    // NPC
+    for (const n of this.map.npcs || []) {
+      if (n.hideIf && G.flags[n.hideIf]) continue;
+      if (n.showIf && !G.flags[n.showIf]) continue;
+      const dx = n.x * TILE + TILE / 2, dy = n.y * TILE + TILE;
+      const bob = Math.sin(this.time * 2 + n.x) * 1.5;
+      draws.push({ y: dy, fn: () => drawSprite(g, n.sprite, dx, dy + bob) });
+    }
+
+    // 实体
+    for (const e of this.entities) {
+      const dx = e.x, dy = e.y + 6;
+      if (e.type === 'light') continue;   // 探照灯最后画
+      let key = e.def.sprite || 'mtf';
+      if (e.type === 'mtf') {
+        const base = key.includes('elite') ? 'elite' : 'mtf';
+        const frame = Math.floor(this.time * 5) % 2;
+        key = `${base}_${e.dir}_${frame}`;
+      }
+      if (e.type === 'flickerer') {
+        key = 'flickerer';
+      }
+      draws.push({
+        y: dy,
+        fn: () => {
+          drawSprite(g, key, dx, dy);
+          if (e.state === 'alert' || e.state === 'chase') {
+            drawText(g, '!', dx - 3, dy - 60, PAL.danger, 16, true);
+          }
+        },
+      });
+    }
+
+    // 玩家
+    const pframe = this.moving ? (Math.floor(this.animT) % 2) : 0;
+    const pkey = `wilson_${this.dir}_${pframe}`;
+    const alpha = this.filtering ? 0.45 : 1;
+    draws.push({
+      y: this.py,
+      fn: () => {
+        drawSprite(g, pkey, this.px, this.py, alpha);
+        if (this.filtering) {
+          g.globalAlpha = 0.25;
+          g.strokeStyle = PAL.soulDash;
+          g.lineWidth = 1;
+          g.beginPath();
+          g.arc(this.px, this.py - 20, 20 + Math.sin(this.time * 6) * 2, 0, Math.PI * 2);
+          g.stroke();
+          g.globalAlpha = 1;
+        }
+      },
+    });
+
+    draws.sort((a, b) => a.y - b.y);
+    for (const d of draws) d.fn();
+
+    // 探照灯（覆盖层）
+    for (const e of this.entities) {
+      if (e.type !== 'light') continue;
+      const r = e.def.radius || 80;
+      const grad = g.createRadialGradient(e.x, e.y, 4, e.x, e.y, r);
+      grad.addColorStop(0, 'rgba(255,250,220,0.5)');
+      grad.addColorStop(0.7, 'rgba(255,250,220,0.25)');
+      grad.addColorStop(1, 'rgba(255,250,220,0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(e.x, e.y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // 视野锥（MTF）
+    for (const e of this.entities) {
+      if (e.type !== 'mtf') continue;
+      const [fx, fy] = DIRV[e.dir];
+      const len = (e.def.cone || 4) * TILE;
+      const a = Math.atan2(fy, fx);
+      const spread = 0.62;
+      const coneAlpha = e.state === 'patrol' ? 0.13 : 0.3;
+      g.globalAlpha = this.filtering ? coneAlpha * 0.3 : coneAlpha;
+      g.fillStyle = e.state === 'patrol' ? '#e2b13c' : '#e05252';
+      g.beginPath();
+      g.moveTo(e.x, e.y - 10);
+      g.arc(e.x, e.y - 10, len, a - spread, a + spread);
+      g.closePath();
+      g.fill();
+      g.globalAlpha = 1;
+    }
+
+    this.particles.draw(g);
+    g.restore();
+
+    /* ---- 屏幕空间效果 ---- */
+
+    // 黑暗
+    if (this.map.dark) {
+      const grd = g.createRadialGradient(this.px - this.camX, this.py - this.camY - 20, 60, this.px - this.camX, this.py - this.camY - 20, 240);
+      grd.addColorStop(0, 'rgba(0,0,0,0)');
+      grd.addColorStop(1, `rgba(0,0,0,${this.map.dark})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, W, H);
+    }
+
+    // 低精神：暗角 + 幻觉
+    if (G.sanity < 60) {
+      const k = (60 - G.sanity) / 60;
+      const grd = g.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 460);
+      grd.addColorStop(0, 'rgba(0,0,0,0)');
+      grd.addColorStop(1, `rgba(20,0,30,${0.25 + k * 0.4})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, W, H);
+    }
+    if (G.sanity < 35) {
+      // 噪点
+      g.globalAlpha = 0.06 + (35 - G.sanity) * 0.004;
+      g.fillStyle = '#fff';
+      for (let i = 0; i < 30; i++) g.fillRect(rng() * W, rng() * H, 2, 2);
+      g.globalAlpha = 1;
+      // 幻觉剪影
+      if (Math.floor(this.time * 0.14) % 7 === 0 && this.time % 7 < 0.6) {
+        const hx = 80 + ((Math.floor(this.time * 0.14) * 137) % (W - 160));
+        drawSprite(g, 'flickerer', hx, 300, 0.22);
+      }
+    }
+
+    // 位置横幅
+    if (this.banner.t > 0) {
+      const a = clamp(this.banner.t, 0, 1);
+      g.globalAlpha = a;
+      drawText(g, this.banner.text, 24, 20, PAL.cyan, 15, true);
+      g.globalAlpha = 1;
+    }
+
+    // HUD
+    this.drawHud(g);
+
+    // 闪烁者接近警告
+    let near = false;
+    for (const e of this.entities) if (e.type === 'flickerer' && dist(e.x, e.y, this.px, this.py) < TILE * 2.2) near = true;
+    if (near && Math.floor(this.time * 3) % 2 === 0) {
+      g.globalAlpha = 0.15;
+      g.fillStyle = PAL.danger;
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    }
+
+    // 对话与选择
+    this.dialog.draw(g);
+    this.choice.draw(g);
+
+    // 淡入淡出
+    if (this.fade) {
+      const p = clamp(this.fade.t / this.fade.dur, 0, 1);
+      const a = this.fade.out ? p : 1 - p;
+      g.fillStyle = `rgba(2,3,4,${a})`;
+      g.fillRect(0, 0, W, H);
+    }
+    if (this.flash) {
+      const a = 1 - clamp(this.flash.t / this.flash.dur, 0, 1);
+      g.fillStyle = this.flash.color;
+      g.globalAlpha = a;
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    }
+  }
+
+  private drawHud(g: CanvasRenderingContext2D) {
+    const x = 12, y = H - 26;
+    const bar = (bx: number, by: number, w: number, v: number, max: number, color: string) => {
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(bx - 1, by - 1, w + 2, 6);
+      g.fillStyle = '#20262c';
+      g.fillRect(bx, by, w, 4);
+      g.fillStyle = color;
+      g.fillRect(bx, by, w * clamp(v / max, 0, 1), 4);
+    };
+    drawText(g, 'HP', x, y, PAL.ui, 10);
+    bar(x + 18, y + 2, 60, G.hp, G.maxhp, PAL.hp);
+    drawText(g, '能', x + 88, y, PAL.ui, 10);
+    bar(x + 102, y + 2, 50, G.energy, 100, PAL.energy);
+    drawText(g, '神', x + 162, y, PAL.ui, 10);
+    bar(x + 176, y + 2, 50, G.sanity, 100, PAL.sanity);
+    // 档案计数
+    drawText(g, `档案 ${G.docs.length}/13`, W - 90, y, PAL.uiDim, 11);
+  }
+}
+
+/* 档案标题查询（延迟导入避免循环） */
+import { DOCS } from './story';
+function docTitle(id: string): string {
+  return DOCS[id]?.title || id;
+}

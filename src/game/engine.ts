@@ -1,0 +1,513 @@
+/* ============================================================
+ * SCP-5000：绝对排斥 —— 游戏引擎
+ * 场景栈 / 主循环 / 标题 / 游戏结束 / 双结局 / 制作名单
+ * ============================================================ */
+
+import {
+  Scene, EngineCtrl, Input, G, setG, resetG, newGame, PAL, W, H, drawText, clamp, rng,
+  loadSave, hasAnySave, loadCfg, CFG, readMeta, writeMeta, Meta, saveCfg,
+  registerBlip, registerSfxHooks, Timer,
+} from './core';
+import { initSprites, SPR, drawSprite } from './sprites';
+import { initTiles } from './tiles';
+import { sfx, playMusic, stopMusic, AudioSys } from './audio';
+import { OverworldScene } from './overworld';
+import { MenuScene } from './menu';
+
+/* ============================================================
+ * 标题场景
+ * ============================================================ */
+
+class TitleScene implements Scene {
+  sel = 0;
+  t = 0;
+  opts: { id: string; label: string }[] = [];
+  dust: { x: number; y: number; v: number; s: number }[] = [];
+
+  constructor(private eng: Engine, private canContinue: boolean) {
+    for (let i = 0; i < 40; i++) {
+      this.dust.push({ x: rng() * W, y: rng() * H, v: 6 + rng() * 14, s: rng() < 0.3 ? 2 : 1 });
+    }
+  }
+
+  update(dt: number) {
+    this.t += dt;
+    for (const d of this.dust) {
+      d.y -= d.v * dt;
+      if (d.y < -4) { d.y = H + 4; d.x = rng() * W; }
+    }
+    this.opts = [
+      { id: 'new', label: G.docs.length > 0 || G.flags.suited ? '新的旅程' : '开始游戏' },
+      ...(this.canContinue ? [{ id: 'continue', label: '继续 · 上次的记录' }] : []),
+      { id: 'help', label: '操作说明' },
+    ];
+    const n = this.opts.length;
+    if (Input.pressed('up')) { this.sel = (this.sel + n - 1) % n; sfx('menu'); }
+    if (Input.pressed('down')) { this.sel = (this.sel + 1) % n; sfx('menu'); }
+    if (Input.pressed('confirm')) {
+      sfx('confirm');
+      const o = this.opts[this.sel];
+      if (o.id === 'new') {
+        resetG();
+        this.eng.startGame('boot');
+      } else if (o.id === 'continue') {
+        const sv = loadSave();
+        if (sv) {
+          setG(sv);
+          this.eng.startGame(null);
+        }
+      } else if (o.id === 'help') {
+        this.eng.push(new HelpScene(this.eng));
+      }
+    }
+  }
+
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = '#020304';
+    g.fillRect(0, 0, W, H);
+    // 尘埃
+    for (const d of this.dust) {
+      g.globalAlpha = 0.25;
+      g.fillStyle = PAL.suit;
+      g.fillRect(d.x, d.y, d.s, d.s);
+    }
+    g.globalAlpha = 1;
+
+    // 护具剪影
+    drawSprite(g, 'wilson_down_0', W / 2, 240, 0.9);
+    const glow = 0.25 + Math.sin(this.t * 2) * 0.1;
+    g.globalAlpha = glow;
+    const grd = g.createRadialGradient(W / 2, 180, 10, W / 2, 180, 160);
+    grd.addColorStop(0, 'rgba(216,164,58,0.5)');
+    grd.addColorStop(1, 'rgba(216,164,58,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+    g.globalAlpha = 1;
+
+    // 标题
+    drawText(g, 'SCP-5000', W / 2 - 105, 66, PAL.suit, 34, true);
+    drawText(g, '绝 对 排 斥', W / 2 - 87, 112, PAL.ui, 26, true);
+    drawText(g, 'WHY?', W / 2 - 30, 258, '#3a4148', 13);
+
+    // 通关徽记
+    const meta = readMeta();
+    let badge = '';
+    if (meta.trueEnd) badge = '◆ 真相 · 已抵达 ◆';
+    else if (meta.endedA) badge = '◆ 结局A · 为什么 ◆';
+    else if (meta.endedB) badge = '◆ 结局B · 寂静 ◆';
+    if (badge) drawText(g, badge, W / 2 - badge.length * 7, 292, PAL.cyan, 13);
+
+    // 菜单
+    this.opts.forEach((o, i) => {
+      const y = 340 + i * 32;
+      if (i === this.sel) drawText(g, '❤', W / 2 - 100, y + 1, PAL.soul, 14);
+      drawText(g, o.label, W / 2 - 76, y, i === this.sel ? PAL.yellow : PAL.uiDim, 16, i === this.sel);
+    });
+
+    drawText(g, '基于 SCP Foundation 世界观 · 原作：Tanhony · CC BY-SA 3.0', 60, H - 38, '#3f4750', 10);
+    drawText(g, '内容预警：暴力 · 存在恐怖 · 灭世叙事', 150, H - 22, '#3f4750', 10);
+  }
+}
+
+/* ---------------- 帮助 ---------------- */
+class HelpScene implements Scene {
+  t = 0;
+  constructor(private eng: Engine) {}
+  update(dt: number) {
+    this.t += dt;
+    if (this.t > 0.3 && (Input.pressed('cancel') || Input.pressed('confirm'))) {
+      sfx('cancel');
+      this.eng.pop();
+    }
+  }
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = '#020304';
+    g.fillRect(0, 0, W, H);
+    drawText(g, '操 作 说 明', W / 2 - 52, 40, PAL.suit, 20, true);
+    const lines: [string, string][] = [
+      ['方向键 / WASD', '移动 · 战斗中移动灵魂'],
+      ['Z / 回车 / 空格', '互动 · 对话 · 确认 · 攻击条停顿'],
+      ['X / Esc', '取消 · 关闭'],
+      ['C / Ctrl', '菜单（状态 / 物品 / 档案 / 系统）'],
+      ['按住 Shift', '认知过滤（隐身潜行，消耗能量）/ 战斗中：排斥冲刺'],
+      ['', ''],
+      ['战斗', '战斗·行动·物品·仁慈。敌人可通过"行动"失去战意，'],
+      ['', '此时名字变黄，即可"仁慈→饶恕"。杀与不杀，都会被记住。'],
+      ['存档', '发光的终端（记录点）：全回复 + 存档。'],
+      ['能量', '认知过滤与冲刺消耗。充电桩旁自动充能。'],
+      ['精神', '过低会产生幻觉。镇静剂与记录点可恢复。'],
+    ];
+    let y = 84;
+    for (const [a, b] of lines) {
+      drawText(g, a, 56, y, PAL.cyan, 13, true);
+      drawText(g, b, 220, y, PAL.ui, 13);
+      y += 26;
+    }
+    drawText(g, '按 X 返回', W / 2 - 36, H - 30, PAL.uiDim, 12);
+  }
+}
+
+/* ============================================================
+ * 游戏结束
+ * ============================================================ */
+
+class GameOverScene implements Scene {
+  t = 0;
+  constructor(private eng: Engine) {}
+  update(dt: number) {
+    this.t += dt;
+    if (this.t > 1.2 && Input.pressed('confirm')) {
+      sfx('confirm');
+      const sv = loadSave();
+      if (sv) {
+        setG(sv);
+        this.eng.startGame(null, true);
+      } else {
+        resetG();
+        this.eng.startGame('boot');
+      }
+    }
+    if (this.t > 1.2 && Input.pressed('cancel')) {
+      this.eng.toTitle();
+    }
+  }
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = '#020304';
+    g.fillRect(0, 0, W, H);
+    // 碎裂的心
+    const cx = W / 2, cy = 170;
+    const spr = SPR.heart;
+    if (this.t < 0.7) {
+      g.globalAlpha = clamp(1 - this.t, 0, 1);
+      g.drawImage(spr, cx - spr.width / 2, cy - spr.height / 2);
+      g.globalAlpha = 1;
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = i * 0.9;
+      const d = 24 + Math.min(1, this.t) * 130;
+      g.fillStyle = PAL.soul;
+      const fall = Math.max(0, this.t - 0.5) * 200;
+      g.fillRect(cx + Math.cos(a) * d - 2, cy + Math.sin(a) * d + fall - 2, 5, 5);
+    }
+    drawText(g, '皮特罗·威尔逊', W / 2 - 72, 250, PAL.uiDim, 14);
+    drawText(g, '还不能在这里停下。', W / 2 - 87, 276, PAL.ui, 18, true);
+    drawText(g, '世界还欠你一个答案。', W / 2 - 87, 306, PAL.suit, 14);
+    if (this.t > 1.2) {
+      const blink = Math.floor(this.t * 2) % 2 === 0;
+      if (blink) {
+        drawText(g, 'Z —— 坚持（读取记录）', W / 2 - 100, 360, PAL.cyan, 14, true);
+        drawText(g, 'X —— 放弃（返回标题）', W / 2 - 100, 388, PAL.uiDim, 12);
+      }
+    }
+  }
+}
+
+/* ============================================================
+ * 结局
+ * ============================================================ */
+
+interface EndLine { text: string; color?: string; big?: boolean; }
+
+class EndingScene implements Scene {
+  t = 0;
+  lines: EndLine[] = [];
+  idx = 0;
+  phase: 'text' | 'credits' | 'done' = 'text';
+  creditsT = 0;
+  isTrue = false;
+
+  constructor(private eng: Engine, private id: 'A' | 'B') {
+    this.isTrue = id === 'A' && G.docs.length >= 13;
+    if (id === 'A') this.buildA();
+    else this.buildB();
+  }
+
+  private buildA() {
+    this.lines = [
+      { text: '白。彻底的白。', color: PAL.ui, big: true },
+      { text: '055 与 579 在坑底相遇。"它存在过"与"它存在过"，相互抵消。' },
+      { text: '你没有听见爆炸。你听见的是静音——整个宇宙的静音。' },
+      { text: '然后，世界像一台重启的终端，一行一行地回来了：' },
+      { text: '2020年1月2日，特外站点 Site-06-3。技师皮特罗·威尔逊在下班路上，忽然被一阵没有来由的悲伤击中。' },
+      { text: '他在更衣室坐了十分钟。然后回家，煮了汤，睡了个好觉。' },
+      { text: '第二天，全世界的人都做了同一个梦：一套黄色的护具，往一个深不见底的坑里跳。' },
+      { text: '没有人记得梦的结尾。', color: PAL.cyan },
+    ];
+    if (this.isTrue) {
+      this.lines.push(
+        { text: '那颗以痛苦为食的东西，连同"它存在过"这个事实，一起被抹掉了。', color: PAL.suit },
+        { text: '蜷缩在心智圈最底层的古老难民，在寂静里，重新舒展开身体。' },
+        { text: '在某个没有毁灭的世界，基金会回收了一套损毁的排斥护具。护具里有一具尸体——不属于任何时间线。' },
+        { text: '他们把它火化了，骨灰撒进大海。' },
+        { text: '没有人记得发生了什么。这大概就是最好的结局。', color: PAL.cyan },
+        { text: '为什么？——因为总得有人走到那一步。仅此而已。', color: PAL.suit, big: true },
+      );
+    } else {
+      this.lines.push(
+        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 13 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
+      );
+    }
+    this.lines.push({ text: '—— 结局 A · 为什么 ——', color: PAL.suit, big: true });
+  }
+
+  private buildB() {
+    this.lines = [
+      { text: '你在坑边坐下。护具的能源读数一点点暗下去。', color: PAL.ui, big: false },
+      { text: '【排斥场：关闭。概念剥离：终止。】欢迎回来，皮特罗·威尔逊。你重新是一个人了。' },
+      { text: '你听见自己的心跳。很响。整个世界只剩下这一种声音。' },
+      { text: '风从坑里吹上来，带着很老很老的、不属于任何星球的气味。' },
+      { text: '那东西会继续吃。但痛苦会在某一刻，彻底结束。' },
+      { text: '你想，这大概就是他们说的仁慈。' },
+      { text: '为什么……', color: PAL.suit, big: true },
+      { text: '—— 结局 B · 寂静 ——', color: PAL.sanity, big: true },
+    ];
+  }
+
+  update(dt: number) {
+    this.t += dt;
+    if (this.phase === 'text') {
+      if (Input.pressed('confirm')) {
+        sfx('confirm');
+        this.idx++;
+        if (this.idx >= this.lines.length) {
+          this.phase = 'credits';
+          this.creditsT = 0;
+          playMusic(this.id === 'A' ? 'endA' : 'endB');
+          const meta: Meta = readMeta();
+          if (this.id === 'A') meta.endedA = true; else meta.endedB = true;
+          if (this.isTrue) meta.trueEnd = true;
+          writeMeta(meta);
+          G.flags['ended'] = this.id;
+        }
+      }
+    } else if (this.phase === 'credits') {
+      this.creditsT += dt;
+      if (this.creditsT > 3 && Input.pressed('confirm')) {
+        this.eng.toTitle();
+      }
+    }
+  }
+
+  draw(g: CanvasRenderingContext2D) {
+    const white = this.id === 'A';
+    g.fillStyle = white ? '#06070a' : '#040507';
+    if (this.phase === 'text' && this.t < 1.2) {
+      g.fillStyle = '#ffffff';
+    }
+    g.fillRect(0, 0, W, H);
+
+    if (this.phase === 'text') {
+      // 星尘
+      g.globalAlpha = 0.3;
+      for (let i = 0; i < 60; i++) {
+        const a = i * 137.5;
+        const x = (i * 97 + Math.sin(this.t + i) * 3) % W;
+        const y = (i * 61 + a) % H;
+        g.fillStyle = i % 5 === 0 ? PAL.suit : '#39424d';
+        g.fillRect(x, y, 1, 1);
+      }
+      g.globalAlpha = 1;
+
+      const ln = this.lines[Math.min(this.idx, this.lines.length - 1)];
+      const fade = clamp(this.t * 2, 0, 1);
+      g.globalAlpha = fade;
+      if (ln.big) {
+        drawText(g, ln.text, W / 2 - ln.text.length * 11, 220, ln.color || PAL.ui, 22, true);
+      } else {
+        const shown = ln.text;
+        const maxChars = 34;
+        const chunks: string[] = [];
+        for (let i = 0; i < shown.length; i += maxChars) chunks.push(shown.slice(i, i + maxChars));
+        let y = 200;
+        for (const c of chunks) {
+          drawText(g, c, W / 2 - c.length * 7.5, y, ln.color || PAL.ui, 15);
+          y += 24;
+        }
+      }
+      g.globalAlpha = 1;
+      if (Math.floor(this.t * 2) % 2 === 0 && this.t > 0.8) {
+        drawText(g, '▼', W - 40, H - 36, PAL.uiDim, 12);
+      }
+      drawText(g, `${this.idx + 1} / ${this.lines.length}`, 20, H - 30, '#2e353d', 10);
+    } else {
+      // 制作名单
+      g.fillStyle = '#020304';
+      g.fillRect(0, 0, W, H);
+      const credits: [string, string][] = [
+        ['', ''],
+        ['SCP-5000 · 绝对排斥', ''],
+        ['—— 为什么？ ——', ''],
+        ['', ''],
+        ['原案与世界观', 'SCP-5000 by Tanhony'],
+        ['改编', '叙事生存 RPG · 传说之下式战斗'],
+        ['', ''],
+        ['程序 / 像素 / 音乐', '程序化生成（无外部素材）'],
+        ['引擎', 'Canvas 2D · WebAudio 芯片合成器'],
+        ['', ''],
+        ['皮特罗·威尔逊', '一个不存在的人'],
+        ['以及屏幕前的你', '替他看看那个天空'],
+        ['', ''],
+        ['本作基于 SCP Foundation 世界观', '遵守 CC BY-SA 3.0 协议'],
+        ['scp-wiki.net · scp-wiki.wikidot.com', ''],
+        ['', ''],
+        ['', '感谢游玩。'],
+        ['', ''],
+      ];
+      const scroll = this.creditsT * 34;
+      let y = H - scroll + 40;
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, W, H);
+      g.clip();
+      for (const [a, b] of credits) {
+        if (a) drawText(g, a, W / 2 - a.length * 8, y, a.includes('SCP') || a.includes('感谢') ? PAL.suit : PAL.ui, 16, true);
+        if (b) drawText(g, b, W / 2 - b.length * 5.5, y + 24, PAL.uiDim, 11);
+        y += 52;
+      }
+      g.restore();
+      if (this.creditsT > 3 && Math.floor(this.t * 2) % 2 === 0) {
+        drawText(g, '按 Z 返回标题', W / 2 - 48, H - 30, PAL.uiDim, 12);
+      }
+      if (this.isTrue) {
+        drawText(g, '◆ 真相档案「为什么」已解锁 ◆', W / 2 - 110, 30, PAL.cyan, 12, true);
+      }
+    }
+  }
+}
+
+/* ============================================================
+ * 引擎
+ * ============================================================ */
+
+export class Engine implements EngineCtrl {
+  scenes: Scene[] = [];
+  private raf = 0;
+  private last = 0;
+  private ctx: CanvasRenderingContext2D;
+  inited = false;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d')!;
+    this.ctx.imageSmoothingEnabled = false;
+  }
+
+  boot() {
+    if (this.inited) return;
+    this.inited = true;
+    // 调试钩子（供 E2E 测试）
+    (window as any).__game = {
+      get G() { return G; },
+      get scene() { return engineRef ? engineRef.scenes[engineRef.scenes.length - 1] : null; },
+      get phase() {
+        const s = engineRef ? engineRef.scenes[engineRef.scenes.length - 1] : null;
+        return s ? ((s as any).phase || (s as any).constructor.name) : 'none';
+      },
+    };
+    (window as any).__input = Input;
+    (window as any).__eng = this;
+    initSprites();
+    initTiles();
+    loadCfg();
+    Input.attach();
+    registerBlip(() => sfx('blip'));
+    registerSfxHooks(() => sfx('menu'), () => sfx('deny'));
+
+    // 调试参数
+    const params = new URLSearchParams(window.location.search);
+    const boot = params.get('boot');
+    if (boot === 'battle') {
+      const enemy = params.get('e') || 'flickerer';
+      import('./battle').then(({ BattleScene }) => {
+        const bs = new BattleScene({
+          enemies: [enemy],
+          opts: { music: 'battle', canFlee: false },
+          ctrl: this,
+          onEnd: () => { this.toTitle(); },
+          onDeath: () => { this.toTitle(); },
+        });
+        this.scenes = [bs];
+      });
+    } else if (boot && boot.startsWith('map:')) {
+      const id = boot.slice(4);
+      resetG();
+      this.startGameAt(id, 2, 2);
+    } else if (boot === 'new') {
+      resetG();
+      this.startGame('boot');
+    } else {
+      this.toTitle();
+    }
+
+    // 主循环
+    const loop = (t: number) => {
+      const dt = clamp((t - this.last) / 1000, 0, 0.05);
+      this.last = t;
+      const top = this.scenes[this.scenes.length - 1];
+      if (top) {
+        // 首次用户交互激活音频
+        if (AudioSys.ensure()) { /* 音频可用 */ }
+        top.update(dt);
+        this.ctx.clearRect(0, 0, W, H);
+        top.draw(this.ctx);
+      }
+      Input.endFrame();
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    stopMusic();
+  }
+
+  /* ---- 场景栈 ---- */
+  push(s: Scene) { this.scenes.push(s); }
+  pop() { this.scenes.pop(); }
+  replace(s: Scene) { this.scenes.pop(); this.scenes.push(s); }
+
+  gameOver() {
+    stopMusic();
+    playMusic('gameover');
+    this.scenes = [new GameOverScene(this)];
+  }
+
+  ending(id: 'A' | 'B') {
+    this.scenes = [new EndingScene(this, id)];
+  }
+
+  toTitle() {
+    stopMusic();
+    playMusic('title');
+    this.scenes = [new TitleScene(this, hasAnySave())];
+  }
+
+  startGame(bootScript: string | null, restore = false) {
+    const ow = new OverworldScene(this, G.map, G.x, G.y, G.dir, bootScript && !restore ? bootScript : undefined);
+    ow.menuHook = () => {
+      sfx('confirm');
+      this.push(new MenuScene(this));
+    };
+    this.scenes = [ow];
+  }
+
+  startGameAt(mapId: string, x: number, y: number) {
+    const ow = new OverworldScene(this, mapId, x, y, 'down', null);
+    ow.menuHook = () => {
+      sfx('confirm');
+      this.push(new MenuScene(this));
+    };
+    this.scenes = [ow];
+  }
+}
+
+/* 供 page.tsx 挂载 */
+let engineRef: Engine | null = null;
+export function mountGame(canvas: HTMLCanvasElement): Engine {
+  if (engineRef) return engineRef;
+  const eng = new Engine(canvas);
+  engineRef = eng;
+  eng.boot();
+  return eng;
+}
+export function getEngine(): Engine | null { return engineRef; }
