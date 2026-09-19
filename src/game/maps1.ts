@@ -1,6 +1,7 @@
 /* ============================================================
  * SCP-5000：绝对排斥 —— 地图数据 A（序章 + 第一章）
  * 复杂地图用程序构建保证尺寸精确
+ * 序章：员工餐厅（屠杀现场）→ 维护走廊（无护具潜行）→ B-7 库房（穿护具）
  * ============================================================ */
 
 import { MapDef } from './maptypes';
@@ -75,39 +76,120 @@ const gwRows = (() => {
 })();
 
 export const MAPS_A: Record<string, MapDef> = {
-  /* ================= 序章：Site-06-3 ================= */
+  /* ================= 序章：特外站点-06 ================= */
 
-  s06_vent: {
-    id: 's06_vent', name: 'Site-06-3 · 维修夹层', music: 'site06', indoor: true,
+  /* 员工餐厅：平静的开端 → Zeta-19 屠杀 */
+  s06_cafe: {
+    id: 's06_cafe', name: '特外站点-06 · 员工餐厅', music: 'safehouse', indoor: true, prologue: true,
+    legend: {
+      '#': { tile: 'labWall', solid: true },
+      '.': { tile: 'cafeFloor' },
+      ',': { tile: 'kitchen' },
+      'T': { tile: 'cafeFloor', prop: 'p_table', solid: true },
+      'V': { prop: 'p_vending', solid: true, interact: 'note:vending' },
+      'K': { prop: 'p_crate', solid: true, interact: 'item:food:2' },
+      'D': { prop: 'p_door', solid: true },
+      'b': { tile: 'cafeFloor', prop: 'p_blood' },
+      'R': { tile: 'cafeFloor', prop: 'p_rubble' },
+    },
+    rows: [
+      '########################',
+      '#....V..V....V..V......#',
+      '#......................#',
+      '#..TTTT....TTTT....TTTT#',
+      '#..TTTT....TTTT....TTTT#',
+      '#......................#',
+      '#..TTTT....TTTT....TTTT#',
+      '#..TTTT....TTTT....TTTT#',
+      '#......................#',
+      '#...,..................#',
+      '#...,,,,,..............#',
+      '#########DD#########D###',
+    ],
+    npcs: [
+      { id: 'tech1', x: 9, y: 5, sprite: 'npc_tech', name: '技术员同事', dir: 'down', script: 'cafeTechTalk', hideIf: 'massacre' },
+      { id: 'cook1', x: 16, y: 9, sprite: 'npc_cook', name: '厨房员工', dir: 'down', script: 'cafeCookTalk', hideIf: 'massacre' },
+    ],
+    entities: [
+      {
+        id: 'h1', type: 'mtf', x: 17, y: 2, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 12, y: 2 }, { x: 20, y: 2 }], cone: 4.6, spd: 1.7, showIf: 'massacre',
+      },
+      {
+        id: 'h2', type: 'mtf', x: 6, y: 8, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 4, y: 8 }, { x: 14, y: 8 }], cone: 4.6, spd: 1.6, showIf: 'massacre',
+      },
+      {
+        id: 'h3', type: 'mtf', x: 12, y: 9, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 8, y: 9 }, { x: 17, y: 9 }], cone: 4.0, spd: 1.5, showIf: 'massacre',
+      },
+    ],
+    triggers: [
+      // 屠杀触发：去厨房门的路上（或在两位同事都聊过之后由脚本触发）
+      { id: 'massacreGo', x: 3, y: 9, w: 4, h: 2, once: true, script: 'cafeMassacre' },
+    ],
+    doors: [
+      { x: 9, y: 11, to: 's06_corridor', tx: 33, ty: 3, needFlag: 'massacre', silent: true, lockedText: '（通往维护区的门禁亮着红灯。晚餐时段禁止通行。）' },
+      { x: 10, y: 11, to: 's06_corridor', tx: 33, ty: 3, needFlag: 'massacre', silent: true, lockedText: '（门禁红灯。）' },
+      { x: 20, y: 11, to: 's06_corridor', tx: 33, ty: 3, needFlag: 'massacre', silent: true, lockedText: '（员工通道。门禁红灯。禁止通行。）' },
+    ],
+    onEnter: null as any,
+  },
+
+  /* 维护走廊：无护具潜行（36×9 单走廊 + 掩体） */
+  s06_corridor: {
+    id: 's06_corridor', name: '特外站点-06 · 维护走廊', music: 'chase', indoor: true, dark: 0.5, prologue: true,
     legend: {
       '#': { tile: 'metalWall', solid: true },
       '.': { tile: 'metal' },
       ',': { tile: 'grate' },
-      'L': { prop: 'p_locker', solid: true, interact: 'item:food:2' },
+      'L': { prop: 'p_locker', solid: true, interact: 'item:medkit' },
+      'K': { prop: 'p_crate', solid: true, interact: 'item:food' },
+      'b': { tile: 'metal', prop: 'p_blood' },
+      'R': { tile: 'metal', prop: 'p_rubble' },
+      'P': { prop: 'p_pipe', solid: true },
     },
     rows: [
-      '####################',
-      '#....L.....,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '#..........,.......#',
-      '####################',
+      '####################################',
+      '#..P....L....P.......P.....L....P..#',
+      '#..................................#',
+      '#..b..........R........R........b..#',
+      '#..................................#',
+      '#....,,,,.....,,,,......,,,,.......#',
+      '#..................................#',
+      '#....K.......R..........R......K...#',
+      '####################################',
+    ],
+    entities: [
+      {
+        id: 'c1', type: 'mtf', x: 10, y: 4, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 5, y: 4 }, { x: 14, y: 4 }], cone: 4.4, spd: 1.6,
+      },
+      {
+        id: 'c2', type: 'mtf', x: 24, y: 2, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 19, y: 2 }, { x: 30, y: 2 }], cone: 4.4, spd: 1.5,
+      },
+      {
+        id: 'c3', type: 'mtf', x: 24, y: 6, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 18, y: 6 }, { x: 30, y: 6 }], cone: 4.2, spd: 1.7,
+      },
+      {
+        id: 'c4', type: 'mtf', x: 15, y: 6, sprite: 'mtf', battle: 'mtf',
+        waypoints: [{ x: 15, y: 2 }, { x: 15, y: 6 }], cone: 4.4, spd: 1.3,
+      },
+    ],
+    triggers: [
+      { id: 'corridorIntro', x: 30, y: 3, w: 4, h: 2, once: true, script: 'corridorIntro' },
     ],
     doors: [
-      { x: 11, y: 12, to: 's06_locker', tx: 9, ty: 2 },
+      { x: 35, y: 3, to: 's06_cafe', tx: 9, ty: 10, silent: true },
+      { x: 0, y: 3, to: 's06_locker', tx: 17, ty: 5, silent: true },
     ],
-    onEnter: 'ventTutorial',
+    onEnter: null as any,
   },
 
   s06_locker: {
-    id: 's06_locker', name: 'Site-06-3 · 原型机库房 B-7', music: 'site06', indoor: true,
+    id: 's06_locker', name: '特外站点-06 · 原型机库房 B-7', music: 'site06', indoor: true,
     legend: {
       '#': { tile: 'metalWall', solid: true },
       '.': { tile: 'metal' },
@@ -117,13 +199,14 @@ export const MAPS_A: Record<string, MapDef> = {
       'K': { prop: 'p_crate', solid: true, interact: 'item:medkit' },
       'B': { prop: 'p_barrel', solid: true, interact: 'item:battery' },
       'T': { tile: 'metal', prop: 'p_rubble' },
+      'H': { prop: 'p_stand', solid: true, interact: 'note:suit_stand' },
     },
     rows: [
       '####################',
       '#........TT........#',
-      '#...M..............#',
-      '#........KK....B...#',
+      '#...M........H.....#',
       '#........KK........#',
+      '#........KK....B...#',
       '#..................#',
       '#........,.........#',
       '#........,.........#',
@@ -133,14 +216,13 @@ export const MAPS_A: Record<string, MapDef> = {
       '####################',
     ],
     doors: [
-      { x: 9, y: 11, to: 's06_vent', tx: 11, ty: 11, silent: true },
       { x: 19, y: 5, to: 's06_hall', tx: 2, ty: 5, silent: true },
     ],
     onEnter: 'lockerScene',
   },
 
   s06_hall: {
-    id: 's06_hall', name: 'Site-06-3 · 主走廊', music: 'site06', dark: 0.45, indoor: true,
+    id: 's06_hall', name: '特外站点-06 · 主走廊', music: 'site06', dark: 0.45, indoor: true,
     legend: {
       '#': { tile: 'labWall', solid: true },
       '.': { tile: 'labFloor' },
@@ -178,7 +260,7 @@ export const MAPS_A: Record<string, MapDef> = {
   },
 
   s06_wing: {
-    id: 's06_wing', name: 'Site-06-3 · 收容翼', music: 'site06', indoor: true,
+    id: 's06_wing', name: '特外站点-06 · 收容翼', music: 'site06', indoor: true,
     legend: {
       '#': { tile: 'labWall', solid: true },
       '.': { tile: 'labFloor' },
@@ -244,6 +326,8 @@ export const MAPS_A: Record<string, MapDef> = {
     rows: wildRows,
     triggers: [
       { id: 'slender1', x: 18, y: 5, w: 4, h: 6, once: true, script: 'wildSlender' },
+      // 插叙三：远处的列队（Epsilon-6 刺痛检查 · 原著记录文件0001-1）
+      { id: 'il3', x: 30, y: 9, w: 5, h: 3, once: true, script: 'il3Trigger' },
     ],
     doors: [
       { x: 0, y: 9, to: 's06_wing', tx: 23, ty: 7, silent: true, lockedText: '（身后是屠杀过的站点。别回头。）' },

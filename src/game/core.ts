@@ -42,11 +42,27 @@ const KEY_MAP: Record<string, KeyName> = {
   ArrowDown: 'down', KeyS: 'down',
   ArrowLeft: 'left', KeyA: 'left',
   ArrowRight: 'right', KeyD: 'right',
-  KeyZ: 'confirm', Enter: 'confirm', Space: 'confirm',
+  KeyZ: 'confirm', Enter: 'confirm', NumpadEnter: 'confirm', Space: 'confirm',
   KeyX: 'cancel', Escape: 'cancel',
   ShiftLeft: 'filter', ShiftRight: 'filter',
-  KeyC: 'menu', ControlLeft: 'menu',
+  KeyC: 'menu', ControlLeft: 'menu', ControlRight: 'menu',
 };
+
+/* 按 e.key 的回退映射（兼容 IME/特殊键盘下 e.code 缺失的情况） */
+const KEY_BY_NAME: Record<string, KeyName> = {
+  w: 'up', arrowup: 'up',
+  s: 'down', arrowdown: 'down',
+  a: 'left', arrowleft: 'left',
+  d: 'right', arrowright: 'right',
+  z: 'confirm', enter: 'confirm', ' ': 'confirm',
+  x: 'cancel', escape: 'cancel',
+  shift: 'filter',
+  c: 'menu', control: 'menu',
+};
+
+function mapKey(e: KeyboardEvent): KeyName | undefined {
+  return KEY_MAP[e.code || ''] || KEY_BY_NAME[(e.key || '').toLowerCase()] || undefined;
+}
 
 class InputSys {
   held = new Set<KeyName>();
@@ -56,7 +72,7 @@ class InputSys {
   private attached = false;
 
   private kd = (e: KeyboardEvent) => {
-    const k = KEY_MAP[e.code];
+    const k = mapKey(e);
     this.anyKeyPressed = true;
     if (k) {
       e.preventDefault();
@@ -65,7 +81,7 @@ class InputSys {
     }
   };
   private ku = (e: KeyboardEvent) => {
-    const k = KEY_MAP[e.code];
+    const k = mapKey(e);
     if (k) {
       e.preventDefault();
       this.held.delete(k);
@@ -77,9 +93,23 @@ class InputSys {
   attach() {
     if (this.attached) return;
     this.attached = true;
-    window.addEventListener('keydown', this.kd);
-    window.addEventListener('keyup', this.ku);
+    // 捕获阶段监听，优先于页面其它处理器；e.key 回退兼容 IME 场景
+    window.addEventListener('keydown', this.kd, { capture: true });
+    window.addEventListener('keyup', this.ku, { capture: true });
     window.addEventListener('blur', this.blur);
+    document.addEventListener('keydown', this.kd, { capture: true });
+    document.addEventListener('keyup', this.ku, { capture: true });
+  }
+
+  destroy() {
+    if (!this.attached) return;
+    this.attached = false;
+    window.removeEventListener('keydown', this.kd, { capture: true } as any);
+    window.removeEventListener('keyup', this.ku, { capture: true } as any);
+    window.removeEventListener('blur', this.blur);
+    document.removeEventListener('keydown', this.kd, { capture: true } as any);
+    document.removeEventListener('keyup', this.ku, { capture: true } as any);
+    this.held.clear();
   }
 
   /** 触屏虚拟按键 */
@@ -181,16 +211,16 @@ export interface GameState {
 export function newGame(): GameState {
   return {
     hp: 20, maxhp: 20,
-    energy: 100,
-    sanity: 86,
+    energy: 0,
+    sanity: 92,
     atk: 6,
-    items: [{ id: 'food', n: 2 }],
+    items: [],
     keyItems: [],
     docs: [],
     flags: {},
     kills: 0, spares: 0,
     humanity: 50,
-    map: 's06_vent', x: 5, y: 4, dir: 'down',
+    map: 's06_cafe', x: 19, y: 9, dir: 'left',
     playtime: 0, chapter: 0,
   };
 }
@@ -236,9 +266,9 @@ export function changeHp(d: number) { G.hp = clamp(G.hp + d, 0, G.maxhp); }
 
 /* ---------------- 存档 ---------------- */
 
-const SAVE_KEY = 'scp5000_ut_save_v1';
-const AUTO_KEY = 'scp5000_ut_auto_v1';
-const META_KEY = 'scp5000_ut_meta_v1';
+const SAVE_KEY = 'scp5000_ut_save_v2';
+const AUTO_KEY = 'scp5000_ut_auto_v2';
+const META_KEY = 'scp5000_ut_meta_v2';
 
 export function saveGame(): boolean {
   try {
@@ -391,6 +421,11 @@ export class DialogBox {
     if (this.who.includes('威尔逊')) return PAL.suit;
     if (this.who.includes('护具') || this.who.includes('系统')) return PAL.cyan;
     if (this.who.includes('布莱特')) return PAL.sanity;
+    if (this.who.includes('少女')) return PAL.sanity;
+    if (this.who.includes('记者') || this.who.includes('玛丽亚')) return PAL.yellow;
+    if (this.who.includes('682') || this.who.includes('蜥蜴')) return '#6f9e50';
+    if (this.who.includes('指挥官') || this.who.includes('Zeta') || this.who.includes('队长')) return PAL.danger;
+    if (this.who.includes('医生') || this.who.includes('士兵')) return PAL.cyan;
     if (this.who === '？？？' || this.who.includes('之影')) return PAL.danger;
     return PAL.cyan;
   }

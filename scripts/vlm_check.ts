@@ -5,7 +5,8 @@ import fs from 'fs';
 async function checkImage(path: string, prompt: string) {
   const zai = await ZAI.create();
   const b64 = fs.readFileSync(path).toString('base64');
-  const res = await zai.chat.completions.create({
+  const res = await zai.chat.completions.createVision({
+    model: 'glm-4.6v',
     messages: [
       {
         role: 'user',

@@ -70,4 +70,5 @@ export interface MapDef {
   doors?: DoorDef[];
   onEnter?: string;
   indoor?: boolean;
+  prologue?: boolean;   // 序章无护具：被发现即死，禁用认知过滤
 }

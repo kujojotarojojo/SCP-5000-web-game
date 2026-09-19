@@ -7,7 +7,7 @@ import {
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { sfx, AudioSys } from './audio';
-import { ITEMS, DOCS, applyItem } from './story';
+import { ITEMS, DOCS, applyItem, DOC_COUNT } from './story';
 import { readMeta } from './core';
 
 type Tab = 'status' | 'items' | 'docs' | 'system';
@@ -124,7 +124,7 @@ export class MenuScene implements Scene {
 
   private drawStatus(g: CanvasRenderingContext2D) {
     // 头像
-    drawSprite(g, 'wilson_down_0', 100, 220);
+    drawSprite(g, G.flags.suited ? 'wilson_down_0' : 'wilsonciv_down_0', 100, 220);
     drawSprite(g, 'heart', 130, 250);
     const meta = readMeta();
     const rows: [string, string][] = [
@@ -132,7 +132,7 @@ export class MenuScene implements Scene {
       [`生命 ${G.hp}/${G.maxhp}`, `能量 ${Math.round(G.energy)}/100`],
       [`精神 ${Math.round(G.sanity)}/100`, `攻击 ${G.atk}`],
       [`击杀 ${G.kills} · 饶恕 ${G.spares}`, `人性 ${Math.round(G.humanity)}`],
-      [`档案 ${G.docs.length}/13`, meta.trueEnd ? '真结局：已解锁' : meta.endedA || meta.endedB ? '已通关' : '未通关'],
+      [`档案 ${G.docs.length}/${DOC_COUNT}`, meta.trueEnd ? '真结局：已解锁' : meta.endedA || meta.endedB ? '已通关' : '未通关'],
     ];
     let y = 110;
     for (const [a, b] of rows) {
@@ -176,7 +176,7 @@ export class MenuScene implements Scene {
       if (i === this.sel) drawText(g, '❤', 40, y + 1, PAL.soul, 13);
       drawText(g, d?.title || id, 64, y, i === this.sel ? PAL.cyan : PAL.ui, 13, i === this.sel);
     });
-    drawText(g, `Z 阅读（${G.docs.length}/13）`, 420, H - 24, PAL.uiDim, 11);
+    drawText(g, `Z 阅读（${G.docs.length}/${DOC_COUNT}）`, 420, H - 24, PAL.uiDim, 11);
   }
 
   private drawDocView(g: CanvasRenderingContext2D) {

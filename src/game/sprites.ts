@@ -1,6 +1,7 @@
 /* ============================================================
- * SCP-5000：绝对排斥 —— 像素美术库
+ * SCP-5000：绝对排斥 —— 像素美术库（全面重制版）
  * 全部精灵以字符画定义，运行时烘焙为离屏 Canvas（无外部素材）
+ * 角色网格 16×20 · 战斗立绘放大 3 倍 · 大型单位 32 宽
  * ============================================================ */
 
 const COLORS: Record<string, string> = {
@@ -13,7 +14,7 @@ const COLORS: Record<string, string> = {
   g: '#2a323b',   // MTF装甲
   G: '#46525f',   // MTF装甲亮
   e: '#3f8f7a',   // MTF面罩绿
-  E: '#c8433c',   // 红色（精英/伤害）
+  E: '#c8433c',   // 红色（精英/伤害/红宝石）
   s: '#8f9aa3',   // 闪烁者混凝土
   S: '#b9c2c9',   // 混凝土亮
   f: '#2c3036',   // 混凝土裂纹
@@ -37,6 +38,15 @@ const COLORS: Record<string, string> = {
   i: '#c8a03a',   // 金线
   R: '#ff7a86',   // 灵魂高光
   X: '#9fe5ff',   // 冲刺灵魂高光
+  z: '#4a7d3a',   // 682 绿
+  Z: '#6f9e50',   // 682 亮绿
+  C: '#33502a',   // 682 暗绿
+  a: '#c03540',   // 红宝石
+  j: '#d8e2e6',   // 防护服白
+  J: '#93a8b0',   // 防护服影
+  F: '#e08a3c',   // 火焰橙
+  M: '#3a4a5a',   // 藏青衣
+  P: '#7a5aa0',   // 紫衫
 };
 
 export function makeSprite(rows: string[], scale = 2, remap?: Record<string, string>): HTMLCanvasElement {
@@ -70,24 +80,25 @@ export function flipH(src: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 /* ============================================================
- * 角色精灵
+ * 威尔逊（绝对排斥护具形态）16×20 · 4向 × 2帧
  * ============================================================ */
 
 const WILSON_DOWN_0 = [
   '......kkkk......',
   '....kkyyyykk....',
   '...kyyyyyyyyk...',
-  '...kyvvvvvvvk...',
-  '...kyvcccvvyk...',
+  '...kyvvvvvvyk...',
+  '...kyvcccvcyk...',
   '...kyvvvvvvyk...',
   '....kyyyyyyk....',
   '..kkyyyyyyyykk..',
-  '.kyddyyyyyyddky.',
   '.kydyyyyyyyydyk.',
+  '.kydyyYyyYyydyk.',
   '.ksyyyyyyyyyysk.',
-  '.ksyyywwwyyyysk.',
+  '.ksyyyYyYyyysk..',
   '..ksyyyyyyyysk..',
   '...kyyyyyyyyk...',
+  '....kdyyyydk....',
   '....kddkkddk....',
   '....kddkkddk....',
   '....kddkkddk....',
@@ -98,87 +109,233 @@ const WILSON_DOWN_1 = [
   '......kkkk......',
   '....kkyyyykk....',
   '...kyyyyyyyyk...',
-  '...kyvvvvvvvk...',
-  '...kyvcccvvyk...',
+  '...kyvvvvvvyk...',
+  '...kyvcccvcyk...',
   '...kyvvvvvvyk...',
   '....kyyyyyyk....',
   '..kkyyyyyyyykk..',
-  '.kyddyyyyyyddky.',
   '.kydyyyyyyyydyk.',
+  '.kydyyYyyYyydyk.',
   '.ksyyyyyyyyyysk.',
-  '.ksyyywwwyyyysk.',
+  '.ksyyyYyYyyysk..',
   '..ksyyyyyyyysk..',
   '...kyyyyyyyyk...',
-  '...kddkkkddk....',
-  '..kddk..kddk....',
-  '..kddk..kddk....',
-  '.kdddk..kdddk...',
-  '.kkkk....kkkk...',
+  '....kdyyyydk....',
+  '....kddkkddk....',
+  '...kddk.kddk....',
+  '...kddk..kddk...',
+  '..kdddk..kdddk..',
+  '..kkkk....kkkk..',
 ];
 const WILSON_UP_0 = [
   '......kkkk......',
   '....kkyyyykk....',
   '...kyyyyyyyyk...',
   '...kyyyyyyyyk...',
-  '...kyydyydyyk...',
+  '...kyyddyyddk...',
   '...kyyyyyyyyk...',
   '....kyyyyyyk....',
   '..kkyyyyyyyykk..',
-  '.kyddddddddddky.',
-  '.kyddYYYYYYddyk.',
+  '.kydyyyyyyyydyk.',
+  '.kydddddddddyk..',
   '.ksyyyyyyyyyysk.',
   '.ksyydyyyydyysk.',
   '..ksyyyyyyyysk..',
   '...kyyyyyyyyk...',
+  '....kdyyyydk....',
   '....kddkkddk....',
   '....kddkkddk....',
   '....kddkkddk....',
   '...kdddkkdddk...',
   '...kkkk..kkkk...',
 ];
-const WILSON_UP_1 = WILSON_UP_0.map((r) => r); // 简化：背面走路共用
+const WILSON_UP_1 = [
+  '......kkkk......',
+  '....kkyyyykk....',
+  '...kyyyyyyyyk...',
+  '...kyyyyyyyyk...',
+  '...kyyddyyddk...',
+  '...kyyyyyyyyk...',
+  '....kyyyyyyk....',
+  '..kkyyyyyyyykk..',
+  '.kydyyyyyyyydyk.',
+  '.kydddddddddyk..',
+  '.ksyyyyyyyyyysk.',
+  '.ksyydyyyydyysk.',
+  '..ksyyyyyyyysk..',
+  '...kyyyyyyyyk...',
+  '....kdyyyydk....',
+  '....kddkkddk....',
+  '...kddk.kddk....',
+  '...kddk..kddk...',
+  '..kdddk..kdddk..',
+  '..kkkk....kkkk..',
+];
+/* 侧面原生朝右 */
 const WILSON_SIDE_0 = [
   '.....kkkkk......',
-  '...kkyyyyyk.....',
-  '..kyyyyyyyk.....',
-  '..kyyyyvvvk.....',
-  '..kyyyvccvk.....',
-  '..kyyyyvvvk.....',
-  '...kyyyyyyk.....',
-  '..kkyyyyyykk....',
-  '.kyddyyyyddk....',
-  '.kydyyyyydyk....',
-  '.ksyyyyyyysk....',
-  '.ksyywwwyysk....',
-  '..ksyyyyyysk....',
-  '...kyyyyyyk.....',
-  '....kdykdyk.....',
-  '....kdykdyk.....',
-  '....kdykdyk.....',
-  '...kddykddyk....',
-  '...kkkk.kkkk....',
+  '....kyyyyyk.....',
+  '...kyyyyyyyk....',
+  '...kyyyyvvvk....',
+  '...kyyyvccvk....',
+  '...kyyyyvvvk....',
+  '....kyyyyyyk....',
+  '...kkyyyyyykk...',
+  '..kydyyyyydyk...',
+  '..kydyyYyydyk...',
+  '..ksyyyyyyysk...',
+  '..ksyywwwyysk...',
+  '...ksyyyyyysk...',
+  '....kyyyyyyk....',
+  '.....kdykdyk....',
+  '.....kdykdyk....',
+  '.....kdykdyk....',
+  '....kddykddyk...',
+  '....kkkk.kkkk...',
+  '................',
 ];
 const WILSON_SIDE_1 = [
   '.....kkkkk......',
-  '...kkyyyyyk.....',
-  '..kyyyyyyyk.....',
-  '..kyyyyvvvk.....',
-  '..kyyyvccvk.....',
-  '..kyyyyvvvk.....',
-  '...kyyyyyyk.....',
-  '..kkyyyyyykk....',
-  '.kyddyyyyddk....',
-  '.kydyyyyydyk....',
-  '.ksyyyyyyysk....',
-  '.ksyywwwyysk....',
-  '..ksyyyyyysk....',
-  '...kyyyyyyk.....',
-  '...kdy.kdyk.....',
-  '..kdyk..kdyk....',
-  '..kdyk..kdyk....',
-  '.kdddk..kdddk...',
-  '..kkk....kkk....',
+  '....kyyyyyk.....',
+  '...kyyyyyyyk....',
+  '...kyyyyvvvk....',
+  '...kyyyvccvk....',
+  '...kyyyyvvvk....',
+  '....kyyyyyyk....',
+  '...kkyyyyyykk...',
+  '..kydyyyyydyk...',
+  '..kydyyYyydyk...',
+  '..ksyyyyyyysk...',
+  '..ksyywwwyysk...',
+  '...ksyyyyyysk...',
+  '....kyyyyyyk....',
+  '....kdy.kdyk....',
+  '...kdyk..kdyk...',
+  '...kdyk..kdyk...',
+  '..kdddk..kdddk..',
+  '...kkk....kkk...',
+  '................',
 ];
+
+/* ============================================================
+ * 威尔逊（平民形态 · 电网技术员工装）16×20 · 4向 × 2帧
+ * ============================================================ */
+
+const WILSONCIV_DOWN_0 = [
+  '.....kkkkk......',
+  '....kNNNNNk.....',
+  '...kNNNNNNNk....',
+  '...kNhhhhhhk....',
+  '...kNhhhhhhk....',
+  '...kNhkkkhhk....',
+  '....khhkhhk.....',
+  '.....khhhk......',
+  '....koooooOk....',
+  '...koOoooooOk...',
+  '..kooiiooooOok..',
+  '..kooiiooooOok..',
+  '..koooooooooOk..',
+  '...kooooooOk....',
+  '...kMMk.kMMk....',
+  '...kMMk.kMMk....',
+  '...kMMk.kMMk....',
+  '...kMMk.kMMk....',
+  '..kNNNk.kNNNk...',
+  '..kkkk...kkkk...',
+];
+const WILSONCIV_DOWN_1 = [
+  '.....kkkkk......',
+  '....kNNNNNk.....',
+  '...kNNNNNNNk....',
+  '...kNhhhhhhk....',
+  '...kNhhhhhhk....',
+  '...kNhkkkhhk....',
+  '....khhkhhk.....',
+  '.....khhhk......',
+  '....koooooOk....',
+  '...koOoooooOk...',
+  '..kooiiooooOok..',
+  '..kooiiooooOok..',
+  '..koooooooooOk..',
+  '...kooooooOk....',
+  '...kMMk.kMMk....',
+  '..kMMk...kMMk...',
+  '..kMMk...kMMk...',
+  '.kNNNk....kNNNk.',
+  '.kkkk......kkkk.',
+  '................',
+];
+const WILSONCIV_UP_0 = [
+  '.....kkkkk......',
+  '....kNNNNNk.....',
+  '...kNNNNNNNk....',
+  '...kNNNNNNNk....',
+  '...kNNNNNNNk....',
+  '...kNNNNNNNk....',
+  '....kNNNNNk.....',
+  '.....kooOk......',
+  '....koooooOk....',
+  '...koOoooooOk...',
+  '..kooooioooOok..',
+  '..kooooioooOok..',
+  '..kooooooooOok..',
+  '...kooooooOk....',
+  '...kMMk.kMMk....',
+  '...kMMk.kMMk....',
+  '...kMMk.kMMk....',
+  '...kMMk.kMMk....',
+  '..kNNNk.kNNNk...',
+  '..kkkk...kkkk...',
+];
+const WILSONCIV_UP_1 = WILSONCIV_UP_0.map((r) => r);
+const WILSONCIV_SIDE_0 = [
+  '.....kkkkk......',
+  '....kNNNNk......',
+  '....kNNNNNk.....',
+  '....kNhhhhk.....',
+  '....kNhhhhk.....',
+  '....kNhkkhk.....',
+  '.....khhhhk.....',
+  '.....khhk.......',
+  '....kooooOk.....',
+  '...koOooooOk....',
+  '...kooiioooOk...',
+  '...kooiioooOk...',
+  '...koooooooOk...',
+  '....koooooOk....',
+  '.....kMMkMMk....',
+  '.....kMMkMMk....',
+  '.....kMMkMMk....',
+  '....kMMMkMMk....',
+  '....kkkk.kkkk...',
+  '................',
+];
+const WILSONCIV_SIDE_1 = [
+  '.....kkkkk......',
+  '....kNNNNk......',
+  '....kNNNNNk.....',
+  '....kNhhhhk.....',
+  '....kNhhhhk.....',
+  '....kNhkkhk.....',
+  '.....khhhhk.....',
+  '.....khhk.......',
+  '....kooooOk.....',
+  '...koOooooOk....',
+  '...kooiioooOk...',
+  '...kooiioooOk...',
+  '...koooooooOk...',
+  '....koooooOk....',
+  '....kMMk.kMMk...',
+  '...kMMk...kMMk..',
+  '...kMMk...kMMk..',
+  '..kMMk.....kMMk.',
+  '..kkkk.....kkkk.',
+  '................',
+];
+
+/* ============================================================
+ * MTF 士兵 16×20 · down/side × 2帧（side 原生朝右）
+ * ============================================================ */
 
 const MTF_DOWN_0 = [
   '......kkkk......',
@@ -198,195 +355,477 @@ const MTF_DOWN_0 = [
   '....kggkkggk....',
   '....kggkkggk....',
   '....kggkkggk....',
+  '....kggkkggk....',
   '...kgggkkgggk...',
   '...kkkk..kkkk...',
 ];
-const MTF_DOWN_1 = MTF_DOWN_0.slice(0, 14).concat([
-  '...kggkkgggk....',
-  '..kggk..kggk....',
-  '..kggk..kggk....',
-  '.kgggk..kgggk...',
-  '.kkkk....kkkk...',
-]);
+const MTF_DOWN_1 = [
+  '......kkkk......',
+  '....kkggggkk....',
+  '...kgggggggGk...',
+  '...kgeeeeeeGk...',
+  '...kgekkkeeGk...',
+  '...kgeeeeeeGk...',
+  '....kgggggGk....',
+  '..kkgggggggGkk..',
+  '.kGGggggggggGGk.',
+  '.kgggggkkggggGk.',
+  '.kgggkGGkGGggGk.',
+  '.kgggggkkggggGk.',
+  '..kgggggggggk...',
+  '...kgggggggGk...',
+  '...kggk.kggk....',
+  '..kggk...kggk...',
+  '..kggk...kggk...',
+  '.kgggk...kgggk..',
+  '.kkkk.....kkkk..',
+  '................',
+];
 const MTF_SIDE_0 = [
   '.....kkkkk......',
-  '...kkggggGk.....',
-  '..kggggggGk.....',
-  '..kggeeegGk.....',
-  '..kggekegGk.....',
-  '..kggeeegGk.....',
-  '...kggggGk......',
-  '..kkgggggGkk....',
-  '.kGkggggggGk....',
-  '.kggggkkgggk....',
-  '.kgggkkkkggk....',
-  '.kggggkkgggk....',
-  '..kgggggggk.....',
+  '....kkgggGk.....',
   '...kgggggGk.....',
-  '....kgkggk......',
-  '....kgkggk......',
-  '....kgkggk......',
-  '...kggkgggk.....',
-  '...kkkkkkkk.....',
+  '...kggeeegGk....',
+  '...kggekegGk....',
+  '...kggeeegGk....',
+  '....kgggGk......',
+  '...kkggggGkk....',
+  '..kGkgggggGk....',
+  '..kggggkkggk....',
+  '..kgggkkkkggk...',
+  '..kggggkkggk....',
+  '...kggggggk.....',
+  '....kggggGk.....',
+  '.....kgkggk.....',
+  '.....kgkggk.....',
+  '.....kgkggk.....',
+  '....kggkgggk....',
+  '....kkkkkkkk....',
+  '................',
 ];
-const MTF_SIDE_1 = MTF_SIDE_0.slice(0, 14).concat([
-  '...kgk.kggk.....',
-  '..kggk..kgk.....',
-  '..kggk..kgk.....',
-  '.kgggk..kgggk...',
-  '..kkk....kkk....',
-]);
+const MTF_SIDE_1 = [
+  '.....kkkkk......',
+  '....kkgggGk.....',
+  '...kgggggGk.....',
+  '...kggeeegGk....',
+  '...kggekegGk....',
+  '...kggeeegGk....',
+  '....kgggGk......',
+  '...kkggggGkk....',
+  '..kGkgggggGk....',
+  '..kggggkkggk....',
+  '..kgggkkkkggk...',
+  '..kggggkkggk....',
+  '...kggggggk.....',
+  '....kggggGk.....',
+  '....kgk.kggk....',
+  '...kggk..kgk....',
+  '...kggk..kgk....',
+  '..kgggk..kgggk..',
+  '...kkk....kkk...',
+  '................',
+];
+
+/* ============================================================
+ * 闪烁者（MTF 制服石像 · 空眼窝 · 刀锋手臂）—— 原著设定
+ * ============================================================ */
 
 const FLICKERER = [
-  '....kkkkk.....',
-  '...kssssssk...',
-  '..kssssssssk..',
-  '..ksffssffsk..',
-  '..ksffssffsk..',
-  '..kssssssssk..',
-  '..kssfkkfssk..',
-  '...kssssssk...',
-  '..kssssssssk..',
-  '.kssksssskssk.',
-  '.kssksssskssk.',
-  '.kfkksssskksk.',
-  '..kkkssssskkk.',
-  '....kssssk....',
-  '....kskksk....',
-  '....kskksk....',
-  '....kskksk....',
-  '...ksskkssk...',
-  '...kkk..kkk...',
+  '......kkkk......',
+  '....kksssskk....',
+  '...kssssssssk...',
+  '...ksSSSSSSsk...',
+  '...ksSkkSkSsk...',
+  '...ksSkkSkSsk...',
+  '...kssSSSSssk...',
+  '....kssssssk....',
+  '..kksssssssskk..',
+  '.kssksssssskssk.',
+  'ksskksssssskkssk',
+  'kskkfssssssfkkSk',
+  'kskfssssssssfksk',
+  '.kffksssssskffk.',
+  '..kkkssssskkk...',
+  '....kssssssk....',
+  '....ksk.ksk.....',
+  '....ksk.ksk.....',
+  '...kssk.kssk....',
+  '...kkk...kkk....',
+];
+/* 刀锋手臂（战斗/警戒姿态） */
+const FLICKERER_BLADE = [
+  '......kkkk......',
+  '....kksssskk....',
+  '...kssssssssk...',
+  '...ksSSSSSSsk...',
+  '...ksSkkSkSsk...',
+  '...ksSkkSkSsk...',
+  '...kssSSSSssk...',
+  '....kssssssk....',
+  '.fkksssssssskkf.',
+  'fssksssssssskssf',
+  'fskksssssssskksf',
+  'fkkfssssssssfkkf',
+  'fkfssssssssssfkf',
+  '.kffksssssskffk.',
+  '..kkkssssskkk...',
+  '....kssssssk....',
+  '....ksk.ksk.....',
+  '....ksk.ksk.....',
+  '...kssk.kssk....',
+  '...kkk...kkk....',
 ];
 
+/* ============================================================
+ * 被拉伸的人（原著：空间被拉伸 · 下巴呈直角 · 黑色间隙如翼）
+ * ============================================================ */
+
 const SLENDER = [
+  '.....kwwk.....',
   '....kwwwwk....',
   '...kwwwwwwk...',
-  '..kwwwwwwwwk..',
-  '..kwwwwwwwwk..',
-  '..kwwwwwwwwk..',
-  '..kwwwwwwwwk..',
+  '...kwkkwkwk...',
   '...kwwwwwwk...',
-  '....kkkkkk....',
+  '...kwwkkwwk...',
+  '....kwwwwk....',
+  '.....kqqk.....',
   '...kkqqqqkk...',
   '..kqqqqqqqqk..',
-  '.kqqqqqqqqqqk.',
-  '.kqqkqqqqkqqk.',
-  '.kqqkqqqqkqqk.',
-  '.kqqkqqqqkqqk.',
-  '.kqwkqqqqkwqk.',
-  '.kqwkqqqqkwqk.',
+  '..kqqqqqqqqk..',
+  'qkqqkqqqqkqqkq',
+  'qkqqkqqqqkqqkq',
+  'qqkqkqqqqkqkqq',
+  'qqkqkqqqqkqkqq',
+  'q.kqkqqqqkqk.q',
+  'q.kqkqqqqkqk.q',
   '..kkkqqqqkkk..',
   '...kqqqqqqk...',
   '...kqqqqqqk...',
-  '...kqqqqqqk...',
-  '...kqqqqqqk...',
-  '...kqqkkqqk...',
-  '...kqqkkqqk...',
-  '...kqqkkqqk...',
-  '...kqqkkqqk...',
-  '...kqqkkqqk...',
-  '...kqqkkqqk...',
-  '..kqqqkqqqk...',
-  '..kkkk.kkkk...',
+  '...kqq..qqk...',
+  '...kqq..qqk...',
+  '...kqq..qqk...',
+  '...kqq..qqk...',
+  '...kqq..qqk...',
+  '..kqqq..qqqk..',
+  '..kkkk..kkkk..',
 ];
 
+/* ============================================================
+ * SCP-682（不可阻挡的爬行巨兽 · 32 宽侧面朝右）
+ * ============================================================ */
+
+const SCP682_0 = [
+  '..............................kk',
+  '.....................kk..kkkkzzZ',
+  '..................kkkzzkzzzzzzZz',
+  '..............kkkzzzzzzzzzzzZzzk',
+  '.........kkkzzzzzzzzzzzzzzzzzZzk',
+  'kk....kkzzzzzzzzzzzzzzzzzzzzzZzk',
+  'kzkkkkzzzzzCCzzzzzzzzzzzEEzzzzzk',
+  'kzzzzzzzCCCCCzzzzzzzzzzEEzzzzzzk',
+  '.kzzzzzCCCCCCCzzzzzzzzzzzzzzzzzk',
+  '..kzzzzzCCCCCzzzzzzzzzzzzzzzzzk.',
+  '...kzzzzzCCzzzzzzzzzzzzzzzzzzk..',
+  '....kzzzzzzzzzzzzzzzzzzzzzzzk...',
+  '.....kzzzzzzzzzzzzzzzzzzzzzk....',
+  '.....kzzzkkzzzzkkzzzzkkzzzk.....',
+  '....kzzk..kzzk..kzzk..kzzk......',
+  '....kzk....kzk...kzk...kzk......',
+  '...kzzk...kzzk..kzzk..kzzk......',
+  '...kkk.....kkk...kkk...kkk......',
+];
+const SCP682_1 = [
+  '..............................kk',
+  '.....................kk..kkkkzzZ',
+  '..................kkkzzkzzzzzzZz',
+  '..............kkkzzzzzzzzzzzZzzk',
+  '.........kkkzzzzzzzzzzzzzzzzzZzk',
+  'kk....kkzzzzzzzzzzzzzzzzzzzzzZzk',
+  'kzkkkkzzzzzCCzzzzzzzzzzzEEzzzzzk',
+  'kzzzzzzzCCCCCzzzzzzzzzzEEzzzzzzk',
+  '.kzzzzzCCCCCCCzzzzzzzzzzzzzzzzzk',
+  '..kzzzzzCCCCCzzzzzzzzzzzzzzzzzk.',
+  '...kzzzzzCCzzzzzzzzzzzzzzzzzzk..',
+  '....kzzzzzzzzzzzzzzzzzzzzzzzk...',
+  '.....kzzzzzzzzzzzzzzzzzzzzzk....',
+  '....kzzzkkzzzzkkzzzzkkzzzk......',
+  '...kzzk..kzzk..kzzk..kzzk.......',
+  '...kzk...kzzk...kzzk..kzk.......',
+  '..kzzk..kzzk...kzzk..kzzk.......',
+  '..kkk....kkk....kkk...kkk.......',
+];
+
+/* ============================================================
+ * NPC 精灵
+ * ============================================================ */
+
+/* 老盖尔：猎装老人 */
 const NPC_GALE = [
-  '.....kkkk......',
-  '....koooook....',
-  '...koooooooOk..',
-  '...kohhhhhoOk..',
-  '...kohhhhhoO...',
-  '...kohhhhhO....',
-  '....khhhhk.....',
-  '...kkooooOkk...',
-  '..kOooooooOOk..',
-  '.kOokooooookOk.',
-  '.kookoNNkookOk.',
-  '.kooookkkoooOk.',
-  '..koooooooOOk..',
-  '...kooooooOk...',
-  '....kNNkNNk....',
-  '....kNNkNNk....',
-  '....kNNkNNk....',
-  '...kNNNkNNNk...',
-  '...kkkk.kkkk...',
+  '.....kkkkk......',
+  '....kNNNNNk.....',
+  '...kNNwwwwNk....',
+  '...kNwhhhhwk....',
+  '...kNwhhhhwk....',
+  '...kNhwkkwhk....',
+  '....khhwwhk.....',
+  '....knnnnnk.....',
+  '...knonooonk....',
+  '..knoooooooNk...',
+  '..knooNkknoonk..',
+  '..knoooooooonk..',
+  '..knookkkooonk..',
+  '...knooooook....',
+  '....kNNkNNk.....',
+  '....kNNkNNk.....',
+  '....kNNkNNk.....',
+  '...kNNNkNNNk....',
+  '...kkkk.kkkk....',
+  '................',
 ];
-
+/* 莎拉：绿水镇镇民 */
 const NPC_SARA = [
-  '.....kkkk......',
-  '....krrrrk.....',
-  '...krrrrrrk....',
-  '...krhhhhhk....',
-  '...krhhhhhk....',
-  '....khhhhk.....',
-  '.....khhk......',
-  '...kkWWWWkk....',
-  '..kWWWWWWWWk...',
-  '.kWkWWWWWWkWk..',
-  '.kWkWWccWWWkWk.',
-  '.kWkWWWWWWkWk..',
-  '..kWWWWWWWWk...',
-  '...kWWWWWWk....',
-  '....kWWWWk.....',
-  '....kNkkNk.....',
-  '....kNkkNk.....',
-  '...kNNkkNNk....',
-  '...kkk..kkk....',
+  '.....kkkkk......',
+  '....krrrrrk.....',
+  '...krrrrrrrk....',
+  '...krhhhhhrk....',
+  '...krhkkhhrk....',
+  '....khhhhhk.....',
+  '.....khhk.......',
+  '....kWWWWWk.....',
+  '...kWWWWWWWk....',
+  '..kWkWWWWWkWk...',
+  '..kWkWcccWWkWk..',
+  '..kWkWWWWWkWk...',
+  '...kWWWWWWWk....',
+  '....kWWWWWk.....',
+  '....kNkkNk......',
+  '....kNkkNk......',
+  '...kNNkkNNk.....',
+  '...kkk..kkk.....',
+  '................',
+  '................',
 ];
-
-const NPC_BRIGHT = [
-  '.....kkkk......',
-  '....kllllk.....',
-  '...klllllik....',
-  '...klhhhhhk....',
-  '...klhhhhhk....',
-  '....khhhhk.....',
-  '.....khhk......',
-  '...kkppppkk....',
-  '..kppppppppk...',
-  '.kppkpppppkpk..',
-  '.kppkpcccpkpk..',
-  '.kppkpppppkpk..',
-  '..kppppppppk...',
-  '...kppppppk....',
-  '....kqqqqk.....',
-  '....kqqkqqk....',
-  '....kqqkqqk....',
-  '...kqqqkqqqk...',
-  '...kkkk.kkkk...',
+/* 珠宝店少女：兜帽衫 + 红宝石护身符（原著 记录文件0001-3） */
+const NPC_GIRL = [
+  '.....kkkkk......',
+  '....kMMMMMk.....',
+  '...kMMMMMMMk....',
+  '...kMMhhhhMk....',
+  '...kMhhhhhhk....',
+  '...kMhkkkhMk....',
+  '...kMhhhhhhk....',
+  '....khhhhk......',
+  '....kaaaak......',
+  '...kMMMMMMk.....',
+  '..kMMMMMMMMk....',
+  '..kMMkaakMMk....',
+  '..kMMaaaakMk....',
+  '..kMMMMMMMMk....',
+  '...kMMMMMMk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '...kMMMkMMk.....',
+  '...kkkk.kkkk....',
+  '................',
+];
+/* 餐厅技术员同事（白大褂+眼镜） */
+const NPC_TECH = [
+  '.....kkkkk......',
+  '....knnnnnk.....',
+  '...knnnnnnnk....',
+  '...knhhhhhnk....',
+  '...knhcchhnk....',
+  '...knhhhhhnk....',
+  '....khhkhhk.....',
+  '.....khhk.......',
+  '....kwwwwwk.....',
+  '...kwwwwwwwk....',
+  '..kwwkwwwkwwk...',
+  '..kwwkwwwkwwk...',
+  '..kwwwkkkwwwk...',
+  '...kwwwwwwwk....',
+  '....kwwwwwk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '...kNNNkNNNk....',
+  '...kkkk.kkkk....',
+  '................',
+];
+/* 餐厅厨房员工（青色工装） */
+const NPC_COOK = [
+  '.....kkkkk......',
+  '....kNNNNNk.....',
+  '...kNNNNNNNk....',
+  '...kNhhhhhhk....',
+  '...kNhhhhhhk....',
+  '...kNhkkkhMk....',
+  '....khhhhk......',
+  '.....khhk.......',
+  '....kmmmmmkk....',
+  '...kmmmmmmmk....',
+  '..kmmkwwwmmk....',
+  '..kmmkwwwmmk....',
+  '..kmmmmmmmmk....',
+  '...kmmmmmmk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '...kNNNkNNNk....',
+  '...kkkk.kkkk....',
+  '................',
+  '................',
+];
+/* 记者 Maria Henderson（卡其马甲 + 手持话筒） */
+const MARIA_0 = [
+  '.....kkkkk......',
+  '....kNNNNNk.....',
+  '...kNNNNNNNk....',
+  '...kNhhhhhhk....',
+  '...kNhhhhhhl....',
+  '...kNhkkkhhl....',
+  '....khhhhkl.....',
+  '.....khhk.......',
+  '....koooook.....',
+  '...koOoooOok....',
+  '..kooOkwkOook...',
+  '..kooOkwkOook...',
+  '..koooooooook...',
+  '...koooooook....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '...kNNNkNNNk....',
+  '...kkkk.kkkk....',
+  '................',
+];
+const MARIA_1 = MARIA_0.map((r) => r);
+/* GOC 军医防护服 */
+const NPC_DOCTOR = [
+  '.....kkkkk......',
+  '....kjjjjjk.....',
+  '...kjjjjjjjk....',
+  '...kjcccccfk....',
+  '...kjcccccfk....',
+  '...kjjjjjjjk....',
+  '....kjjjjjk.....',
+  '.....kjjk.......',
+  '....kjjjjjk.....',
+  '...kjjjjjjjk....',
+  '..kjjkjjkjjjk...',
+  '..kjjkjjkjjjk...',
+  '..kjjjjjjjjjk...',
+  '...kjjjjjjjk....',
+  '....kjjkjjk.....',
+  '....kJk.JJk.....',
+  '....kJk.JJk.....',
+  '...kJJk.kJJk....',
+  '...kkk...kkk....',
+  '................',
+];
+/* GOC 士兵（蓝白盔） */
+const NPC_GOCS = [
+  '.....kkkkk......',
+  '....kWWWWWk.....',
+  '...kWWWWWWWk....',
+  '...kWxxxxxWk....',
+  '...kWxkkxkWk....',
+  '...kWxxxxxWk....',
+  '....kWWWWWk.....',
+  '.....kMMk.......',
+  '....kMMMMMk.....',
+  '...kMMGGMMMk....',
+  '..kMMkGGkMMk....',
+  '..kMMkGGkMMk....',
+  '..kMMMMMMMMk....',
+  '...kMMMMMMk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '...kGGk.kGGk....',
+  '...kkkk.kkkk....',
+  '................',
+];
+/* 难民母亲（紫衫 · 抱着围巾） */
+const NPC_REFUGEE = [
+  '.....kkkkk......',
+  '....knnnnnk.....',
+  '...knnnnnnnk....',
+  '...knhrhrhnk....',
+  '...knhhhhnnk....',
+  '...knhkkkhnk....',
+  '....khhhhhk.....',
+  '.....khhk.......',
+  '....kPPPPPk.....',
+  '...kPPPPPWPk....',
+  '..kPPkWWkPPk....',
+  '..kPPkWWkPPk....',
+  '..kPPPPPPPPk....',
+  '...kPPPPPPk.....',
+  '....kMMkMMk.....',
+  '....kMMkMMk.....',
+  '...kNNNkNNNk....',
+  '...kkkk.kkkk....',
+  '................',
+  '................',
+];
+/* Zeta-19 指挥官（MTF 装甲 + 红色贝雷 + 天线） */
+const NPC_COMMANDER = [
+  '......kk........',
+  '.....kgk........',
+  '......k.........',
+  '.....kkkkk......',
+  '....kEEEEEk.....',
+  '...kggggggGk....',
+  '...kgeeeeeeGk...',
+  '...kgekkkeeGk...',
+  '...kgeeeeeeGk...',
+  '....kgggggGk....',
+  '..kkgggggggGkk..',
+  '.kGGggggggggGGk.',
+  '.kgggggkkggggGk.',
+  '.kgggkGGkGGggGk.',
+  '..kgggggkkggk...',
+  '...kgggggggGk...',
+  '....kggkkggk....',
+  '....kggkkggk....',
+  '....kggkkggk....',
+  '...kgggkkgggk...',
+  '...kkkk..kkkk...',
 ];
 
 /* ============================================================
  * 战斗立绘（绘制时放大 3 倍）
  * ============================================================ */
 
+/* 闪烁者立绘：MTF 石像 · 双臂刀锋（原著形象） */
 const FLICKERER_B = [
-  '......kkkkkk......',
-  '....kksssssskk....',
-  '...kssssssssssk...',
-  '..kssssssssssssk..',
-  '..ksfffssssfffsk..',
-  '..ksfffssssfffsk..',
-  '..ksfffssssfffsk..',
-  '..kssssssssssssk..',
-  '..kssssffffssssk..',
-  '...kssssssssssk...',
-  '..kssssssssssssk..',
-  '.kssskssssssksssk.',
-  '.kssskssssssksssk.',
-  '.kssskssffffsksssk',
-  '.kfsskssssssskfssk',
-  '..kkkkssssssskkkk.',
-  '....kssssssssk....',
-  '....kssssssssk....',
-  '.....ksskkssk.....',
-  '.....ksk..ksk.....',
-  '.....ksk..ksk.....',
-  '....kssk..kssk....',
-  '....kkkk..kkkk....',
+  '.........kkkkkk.........',
+  '......kkksssssskkk......',
+  '.....kssssssssssssk.....',
+  '....kssssssssssssssk....',
+  '....ksSSksssssskSSsk....',
+  '....ksSksssssssskSsk....',
+  '....ksSSksssssskSSsk....',
+  '....kssssssssssssssk....',
+  '....kssssSkkkkSssssk....',
+  '.....kssssssssssssk.....',
+  '....kssssssssssssssk....',
+  '...kssksssssssssskssk...',
+  '..ksskksssssssssskkssk..',
+  '..kskkfssssssssssfkkSk..',
+  '.ksskfssssssssssssfkssk.',
+  '.kskfssssssssssssssksk..',
+  '.kkfsssssssssssssssfkk..',
+  '..kssssssssssssssssk....',
+  '...kssssssssssssssk.....',
+  '....kssssssssssssk......',
+  '.....ksskksssskksk......',
+  '.....ksk...ksk..ksk.....',
+  '.....ksk...ksk..ksk.....',
+  '....kssk..kssk.kssk.....',
+  '....kkkk..kkkk..kkkk....',
 ];
 
+/* MTF 立绘 */
 const MTF_B = [
   '.......kkkkk.......',
   '.....kkgggggkk.....',
@@ -414,6 +853,7 @@ const MTF_B = [
   '...kkkkk..kkkkk....',
 ];
 
+/* 异常实体立绘 */
 const BLOB_B = [
   '......kkkkkkkk......',
   '....kkTTTTTTTTkk....',
@@ -433,6 +873,7 @@ const BLOB_B = [
   '.....kkkkkkkkkk.....',
 ];
 
+/* 心智回响立绘 */
 const ECHO_B = [
   '......kkkk......',
   '....kkwwwwkk....',
@@ -455,6 +896,7 @@ const ECHO_B = [
   '................',
 ];
 
+/* Zeta-19 队长立绘（黑红重甲） */
 const SIGMA_B = [
   '.......kkkkk.......',
   '.....kkrrrrrkk.....',
@@ -481,6 +923,7 @@ const SIGMA_B = [
   '...kkkkk..kkkkk....',
 ];
 
+/* 被拉伸的人立绘（原著：空间拉伸 · 直角下巴 · 黑翼间隙） */
 const SLENDER_B = [
   '......kwwwwwwk......',
   '.....kwwwwwwwwk.....',
@@ -512,11 +955,11 @@ const SLENDER_B = [
   '....kqqqqkkqqqqk....',
   '....kqqqqkkqqqqk....',
   '....kqqqqkkqqqqk....',
-  '....kqqqqkkqqqqk....',
-  '...kqqqqqkqqqqqk...',
+  '...kqqqqqkqqqqqk....',
   '...kkkkkk..kkkkkk...',
 ];
 
+/* 普纽玛之影立绘 */
 const SHADOW_B = [
   '..........kkkkkkkkkk..........',
   '.......kkqqqqqqqqqqqqkk.......',
@@ -529,12 +972,12 @@ const SHADOW_B = [
   '.kqqqqqqqqqqqqqqqqqqqqqqqqqqk.',
   'kqqqqqkccqqqqqqqqqqkccqqqqqqqk',
   'kqqqqqqkqqqqqqqqqqqqqqkqqqqqqk',
-  'kqqqqqqqqqqqcckkccqqqqqqqqqqk',
-  'kqqqqqqqqqqqcckkccqqqqqqqqqqk',
+  'kqqqqqqqqqqqcckkccqqqqqqqqqqqk',
+  'kqqqqqqqqqqqcckkccqqqqqqqqqqqk',
   'kqqqqqqqqqqqqqqqqqqqqqqqqqqqqk',
   'kqqqqqqqqqkqqqqqqqqkqqqqqqqqqk',
-  'kqqqqqqqqqqkqqqqqqkqqqqqqqqqqk',
-  '.kqqqqqqqqqqkqqqqkqqqqqqqqqqk.',
+  'kqqqqqqqqqqkqqqqkqqqqqqqqqqqqk',
+  '.kqqqqqqqqqqkqqkqqqqqqqqqqqqk.',
   '.kqqqqqqqqqqqkqqkqqqqqqqqqqqk.',
   '..kqqqqqqqqqqqkkqqqqqqqqqqqk..',
   '...kqqqqqqqqqqqqqqqqqqqqqqk...',
@@ -542,6 +985,28 @@ const SHADOW_B = [
   '.....kkqqqqqqqqqqqqqqqqkk.....',
   '.......kkqqqqqqqqqqqqkk.......',
   '..........kkkkkkkkkk..........',
+];
+
+/* SCP-682 战斗级立绘（插叙标题用） */
+const B682 = [
+  '..........................kkkk..',
+  '....................kkkkkzzzzzk.',
+  '...............kkkkzzzzzzzzzzzzk',
+  '...........kkkzzzzzzzzzzzZzzzzzk',
+  '........kkzzzzzzzCCCCzzzzzzzzzzk',
+  '.....kkzzzzzzzCCCCCCCCzzEEzzzzzk',
+  '...kkzzzzzzzCCCCCCCCCCzzEEzzzzzk',
+  '..kzzzzzzzzCCCCCCCCCCCzzzzzzzzzk',
+  '..kzzzzzzzzCCCCCCCCCCzzzzzzzzzk.',
+  '...kzzzzzzzCCCCCCCCzzzzzzzzzzk..',
+  '....kzzzzzzzCCCCCCzzzzzzzzzzk...',
+  '.....kzzzzzzzzCCzzzzzzzzzzzk....',
+  '......kzzzzzzzzzzzzzzzzzzk......',
+  '.....kzzzzkkzzzzkkzzzzzkk.......',
+  '....kzzzk..kzzk..kzzzkk.........',
+  '....kzzk...kzk....kzzkk.........',
+  '...kzzzk..kzzk...kzzzkk.........',
+  '...kkkk....kkk....kkkkk.........',
 ];
 
 const HEART = [
@@ -572,9 +1037,9 @@ const PROP_SAVE_TERM = [
   'kGGGGGGGGGGGGk..',
   'kGkkkkkkkkkkGk..',
   'kGkcccccccckGk..',
-  'kGkcCccCccckGk..',
-  'kGkcccCcccckGk..',
-  'kGkcCccCccckGk..',
+  'kGkcclllccckGk..',
+  'kGkclllllcckGk..',
+  'kGkcclllccckGk..',
   'kGkcccccccckGk..',
   'kGkkkkkkkkkkGk..',
   'kGGGGGGGGGGGGk..',
@@ -632,18 +1097,18 @@ const PROP_BARREL = [
 ];
 const PROP_LOCKER = [
   'kkkkkkkkkkkkkk',
-  'kGgggggggkGgk',
-  'kGgggggggkGgk',
-  'kGgggkkggkGgk',
-  'kGgggggggkGgk',
-  'kGgggggggkGgk',
-  'kGgggggggkGgk',
-  'kGgggkkggkGgk',
-  'kGgggggggkGgk',
-  'kGgggggggkGgk',
-  'kGgggggggkGgk',
-  'kGGGGGGGGGGGk',
-  'kkkkkkkkkkkkk',
+  'kGgggggggkGGgk',
+  'kGgggggggkGGgk',
+  'kGgggkkggkGGgk',
+  'kGgggggggkGGgk',
+  'kGgggggggkGGgk',
+  'kGgggggggkGGgk',
+  'kGgggkkggkGGgk',
+  'kGgggggggkGGgk',
+  'kGgggggggkGGgk',
+  'kGgggggggkGGgk',
+  'kGGGGGGGGGGGGk',
+  'kkkkkkkkkkkkkk',
 ];
 const PROP_RADIO = [
   '................',
@@ -877,6 +1342,154 @@ const PROP_PIT = [
   'kqqqqqqkkkkkkkkkkqqqqqqk',
 ];
 
+/* ---- 新增道具 ---- */
+
+/* 餐厅长桌 */
+const PROP_TABLE = [
+  '................',
+  '..kkkkkkkkkkkk..',
+  '..kGGGGGGGGGGk..',
+  '..kGkkkkkkkkGk..',
+  '..kGggggggggGk..',
+  '..kGgkggggkgGk..',
+  '..kGggggggggGk..',
+  '..kGGGGGGGGGGk..',
+  '...kgk....kgk...',
+  '...kgk....kgk...',
+  '...kgk....kgk...',
+  '...kgk....kgk...',
+];
+/* 篝火（两帧） */
+const PROP_FIRE_0 = [
+  '................',
+  '................',
+  '......kk........',
+  '.....kFFk.......',
+  '....kFlFk.......',
+  '....kFFlFk......',
+  '...kFlFFlFk.....',
+  '...kFFllFFk.....',
+  '..klFFllFFlk....',
+  '..kFFlFFlFFk....',
+  '...kFFllFFk.....',
+  '..nkkkkkkkkn....',
+  '..nnnnnnnnnn....',
+];
+const PROP_FIRE_1 = [
+  '................',
+  '................',
+  '.......k........',
+  '......kFk.......',
+  '....kFlFk.......',
+  '...kFFlFk.......',
+  '...kFlFFlk......',
+  '..kFFllFFk......',
+  '..klFFlFFlk.....',
+  '..kFFlFFlFk.....',
+  '...kFFllFFk.....',
+  '..nkkkkkkkkn....',
+  '..nnnnnnnnnn....',
+];
+/* 医疗帐篷 */
+const PROP_TENTMED = [
+  '..........kk..........',
+  '........kjjjk.........',
+  '.......kjjjjjk........',
+  '......kjjjjjjjk.......',
+  '.....kjjjjjjjjjk......',
+  '....kjjjjaajjjjk......',
+  '...kjjjjjaaajjjjk.....',
+  '..kjjjjjjjjjjjjjjk....',
+  '.kjjjjjjjjjjjjjjjjk...',
+  '.kjjjjjjjjjjjjjjjjk...',
+  'kjjjjjjjjjjjjjjjjjjk..',
+  'kkkkkkkkkkkkkkkkkkkk..',
+];
+/* 担架（躺着病人） */
+const PROP_STRETCHER = [
+  '......................',
+  '..kkkkkkkkkkkkkkkkkk..',
+  '..kwwwwbbbbbbwwwwwwk..',
+  '..kwwwbbbbbbbbwwwwwk..',
+  '..kwwbbbbEbbbbbwwwwk..',
+  '..kwwbbbbbbbbbbwwwkk..',
+  '..kkkkkkkkkkkkkkkknn..',
+  '..knnkk........knnnn..',
+  '......................',
+];
+/* 汽车残骸 */
+const PROP_CAR = [
+  '......................',
+  '......kkkkkkkkk.......',
+  '.....kGgggggggGk......',
+  '..kkkkkkkkkkkkkkkkk...',
+  '..kGgggggggggggggGkk..',
+  '..kgkkkkkGGGkkkkkkgk..',
+  '..kgkwwwwgggkwwwwkgk..',
+  '..kgkkkkkwwwkkkkkkgk..',
+  '..kGggggggggggggggGk..',
+  '..kggggggggggggggggk..',
+  '..kkkkgk.....kgkkkkk..',
+  '.....kgk.....kgk......',
+  '.....kkk.....kkk......',
+];
+/* 自动贩卖机 */
+const PROP_VENDING = [
+  'kkkkkkkkkkkkkk',
+  'kGGGGGGGGGGGGk',
+  'kGcccckcccccck',
+  'kGclllkclllcGk',
+  'kGcccckcccccck',
+  'kGcllclkclllGk',
+  'kGcccckcccccck',
+  'kGkkkkkkkkkkGk',
+  'kGgggggggggggk',
+  'kGggkgggggkggk',
+  'kGGGGGGGGGGGGk',
+  'kkkkkkkkkkkkkk',
+];
+/* 墙管束 */
+const PROP_PIPE = [
+  'kkkkkkkkkkkkkkkk',
+  'kGGggggggggggGGk',
+  'kGGGGGGGGGGGGGGk',
+  'kggggggggggggggk',
+  'kkkkkkkkkkkkkkkk',
+  'kmmmmmmmmmmmmmmk',
+  'kmmkkkkkkkkkkmmk',
+  'kmmmmmmmmmmmmmmk',
+  'kkkkkkkkkkkkkkkk',
+];
+/* 护具维护架（原型机停泊位） */
+const PROP_STAND = [
+  '.....kkkkk......',
+  '....kydddyk.....',
+  '...kydyyydyk....',
+  '...kydyyydyk....',
+  '...ksyyyyysk....',
+  '....ksyyysk.....',
+  '.....kyyyk......',
+  '.....kydyk......',
+  '.....kyydk......',
+  '....kkyykkk.....',
+  '...kGGGGGGGk....',
+  '..kGGGGGGGGGk...',
+  '..kkkkkkkkkkk...',
+];
+/* 路障 */
+const PROP_BAR = [
+  '................',
+  '..kkkkkkkkkk....',
+  '..kSSSSSSSSk....',
+  '..kSsSsSsSsk....',
+  '..kSSSSSSSSk....',
+  '..kSsSsSsSsk....',
+  '..kSSSSSSSSk....',
+  '..kkkkkkkkkk....',
+  '...kSSk.kSSk....',
+  '...kSSk.kSSk....',
+];
+
 /* ============================================================
  * 注册表
  * ============================================================ */
@@ -891,21 +1504,37 @@ export function initSprites() {
     SPR[key] = makeSprite(rows, scale, remap);
   };
 
-  // Wilson
+  // Wilson（护具形态）：side 原生朝右 → right=side，left=翻转
   add('wilson_down_0', WILSON_DOWN_0);
   add('wilson_down_1', WILSON_DOWN_1);
   add('wilson_up_0', WILSON_UP_0);
   add('wilson_up_1', WILSON_UP_1);
   add('wilson_side_0', WILSON_SIDE_0);
   add('wilson_side_1', WILSON_SIDE_1);
+  SPR.wilson_right_0 = SPR.wilson_side_0;
+  SPR.wilson_right_1 = SPR.wilson_side_1;
   SPR.wilson_left_0 = flipH(SPR.wilson_side_0);
   SPR.wilson_left_1 = flipH(SPR.wilson_side_1);
 
-  // MTF
+  // Wilson（平民形态）
+  add('wilsonciv_down_0', WILSONCIV_DOWN_0);
+  add('wilsonciv_down_1', WILSONCIV_DOWN_1);
+  add('wilsonciv_up_0', WILSONCIV_UP_0);
+  add('wilsonciv_up_1', WILSONCIV_UP_1);
+  add('wilsonciv_side_0', WILSONCIV_SIDE_0);
+  add('wilsonciv_side_1', WILSONCIV_SIDE_1);
+  SPR.wilsonciv_right_0 = SPR.wilsonciv_side_0;
+  SPR.wilsonciv_right_1 = SPR.wilsonciv_side_1;
+  SPR.wilsonciv_left_0 = flipH(SPR.wilsonciv_side_0);
+  SPR.wilsonciv_left_1 = flipH(SPR.wilsonciv_side_1);
+
+  // MTF：side 原生朝右
   add('mtf_down_0', MTF_DOWN_0);
   add('mtf_down_1', MTF_DOWN_1);
   add('mtf_side_0', MTF_SIDE_0);
   add('mtf_side_1', MTF_SIDE_1);
+  SPR.mtf_right_0 = SPR.mtf_side_0;
+  SPR.mtf_right_1 = SPR.mtf_side_1;
   SPR.mtf_left_0 = flipH(SPR.mtf_side_0);
   SPR.mtf_left_1 = flipH(SPR.mtf_side_1);
 
@@ -914,17 +1543,30 @@ export function initSprites() {
   add('elite_down_1', MTF_DOWN_1, 2, { e: 'E' });
   add('elite_side_0', MTF_SIDE_0, 2, { e: 'E' });
   add('elite_side_1', MTF_SIDE_1, 2, { e: 'E' });
+  SPR.elite_right_0 = SPR.elite_side_0;
+  SPR.elite_right_1 = SPR.elite_side_1;
   SPR.elite_left_0 = flipH(SPR.elite_side_0);
   SPR.elite_left_1 = flipH(SPR.elite_side_1);
 
-  // 闪烁者 / 细长人影
+  // 闪烁者 / 被拉伸的人 / SCP-682
   add('flickerer', FLICKERER);
+  add('flickerer_blade', FLICKERER_BLADE);
   add('slender', SLENDER);
+  add('scp682_0', SCP682_0);
+  add('scp682_1', SCP682_1);
 
   // NPC
   add('npc_gale', NPC_GALE);
   add('npc_sara', NPC_SARA);
-  add('npc_bright', NPC_BRIGHT);
+  add('npc_girl', NPC_GIRL);
+  add('npc_tech', NPC_TECH);
+  add('npc_cook', NPC_COOK);
+  add('maria_0', MARIA_0);
+  add('maria_1', MARIA_1);
+  add('npc_doctor', NPC_DOCTOR);
+  add('npc_gocs', NPC_GOCS);
+  add('npc_refugee', NPC_REFUGEE);
+  add('npc_commander', NPC_COMMANDER);
 
   // 战斗立绘
   add('b_flickerer', FLICKERER_B, 3);
@@ -935,6 +1577,7 @@ export function initSprites() {
   add('b_sigma', SIGMA_B, 3);
   add('b_slender', SLENDER_B, 3);
   add('b_shadow', SHADOW_B, 3);
+  add('b_682', B682, 3);
 
   // 灵魂
   add('heart', HEART, 2);
@@ -963,6 +1606,16 @@ export function initSprites() {
   add('p_jewel', PROP_JEWELRY);
   add('p_bed', PROP_BED);
   add('p_pit', PROP_PIT);
+  add('p_table', PROP_TABLE);
+  add('p_fire_0', PROP_FIRE_0);
+  add('p_fire_1', PROP_FIRE_1);
+  add('p_tentmed', PROP_TENTMED);
+  add('p_stretcher', PROP_STRETCHER);
+  add('p_car', PROP_CAR);
+  add('p_bar', PROP_BAR);
+  add('p_vending', PROP_VENDING);
+  add('p_pipe', PROP_PIPE);
+  add('p_stand', PROP_STAND);
 }
 
 /** 绘制精灵（锚点：底部中心） */

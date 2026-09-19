@@ -1,0 +1,1095 @@
+     1→/* ============================================================
+     2→ * SCP-5000：绝对排斥 —— 上帝视角探索场景
+     3→ * 移动 / 碰撞 / 视野锥潜行 / 闪烁者雕像 / 探照灯 / 随机遇敌
+     4→ * 剧本运行器 / 对话 / 055节点 / 存档点
+     5→ * ============================================================ */
+     6→
+     7→import {
+     8→  Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng,
+     9→  DialogBox, ChoiceBox, Particles, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
+    10→  addItem, removeItem,
+    11→} from './core';
+    12→import { SPR, drawSprite } from './sprites';
+    13→import { TILES, drawTile } from './tiles';
+    14→import { playMusic, sfx, stopMusic } from './audio';
+    15→import { MapDef, EntityDef, NpcDef } from './maptypes';
+    16→import { MAPS } from './maps';
+    17→import { SCRIPTS, NOTES } from './scripts';
+    18→import { Step, BattleOpts, ITEMS } from './story';
+    19→import { POOLS, ENEMIES } from './enemies';
+    20→import { BattleScene } from './battle';
+    21→
+    22→type Dir = 'up' | 'down' | 'left' | 'right';
+    23→const DIRV: Record<Dir, [number, number]> = {
+    24→  up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
+    25→};
+    26→
+    27→/* ---------------- 场景覆盖层：章节卡 ---------------- */
+    28→class ChapterCard implements Scene {
+    29→  t = 0;
+    30→  done = false;
+    31→  constructor(private no: string, private title: string, private sub: string, private cb: () => void) {}
+    32→  update(dt: number) {
+    33→    this.t += dt;
+    34→    if ((this.t > 1 && Input.pressed('confirm')) || this.t > 6) {
+    35→      if (!this.done) { this.done = true; this.cb(); }
+    36→    }
+    37→  }
+    38→  draw(g: CanvasRenderingContext2D) {
+    39→    g.fillStyle = '#020304';
+    40→    g.fillRect(0, 0, W, H);
+    41→    const a = clamp(this.t / 0.8, 0, 1);
+    42→    g.globalAlpha = a;
+    43→    drawText(g, `—— ${this.no} ——`, W / 2 - 80, 170, PAL.suit, 18, true);
+    44→    drawText(g, this.title, W / 2 - this.title.length * 13, 220, PAL.ui, 28, true);
+    45→    if (this.sub) drawText(g, this.sub, W / 2 - this.sub.length * 7, 268, PAL.uiDim, 14);
+    46→    g.globalAlpha = 1;
+    47→    if (this.t > 1 && Math.floor(this.t * 2) % 2 === 0) {
+    48→      drawText(g, '按 Z 继续', W / 2 - 42, 330, PAL.uiDim, 12);
+    49→    }
+    50→  }
+    51→}
+    52→
+    53→/* ---------------- 场上实体 ---------------- */
+    54→interface OwEntity {
+    55→  def: EntityDef;
+    56→  type: string;
+    57→  x: number; y: number;          // 像素
+    58→  tx: number; ty: number;        // 目标（像素）
+    59→  dir: Dir;
+    60→  wpIdx: number;
+    61→  state: 'patrol' | 'alert' | 'chase';
+    62→  alertT: number;
+    63→  stepT: number;
+    64→  pathIdx: number;
+    65→  caughtCd: number;
+    66→  active: boolean;
+    67→}
+    68→
+    69→/* ---------------- 剧本运行状态 ---------------- */
+    70→interface ScriptState {
+    71→  steps: Step[];
+    72→  i: number;
+    73→  waitT: number;
+    74→  waitBattle: boolean;
+    75→  waitChoice: boolean;
+    76→  autoWalk: { dir: Dir; remaining: number } | null;
+    77→}
+    78→
+    79→export class OverworldScene implements Scene {
+    80→  map!: MapDef;
+    81→  mapId = '';
+    82→  px = 0; py = 0;              // 玩家像素坐标（脚底中心）
+    83→  dir: Dir = 'down';
+    84→  moving = false;
+    85→  animT = 0;
+    86→  camX = 0; camY = 0;
+    87→  dialog = new DialogBox();
+    88→  choice = new ChoiceBox();
+    89→  script: ScriptState | null = null;
+    90→  fade: { t: number; out: boolean; dur: number; cb: (() => void) | null } | null = null;
+    91→  flash: { t: number; dur: number; color: string } | null = null;
+    92→  banner = { text: '', t: 0 };
+    93→  entities: OwEntity[] = [];
+    94→  chargers: { x: number; y: number }[] = [];
+    95→  particles = new Particles();
+    96→  encSteps = 0;
+    97→  shakeT = 0;
+    98→  time = 0;
+    99→  filterLock = false;
+   100→  curMusic = '';
+   101→  hallT = 0;
+   102→  hallX = 0; hallY = 0;
+   103→  stepT = 0;
+   104→
+   105→  constructor(private ctrl: EngineCtrl, mapId: string, tx: number, ty: number, dir: Dir = 'down', bootScript?: string) {
+   106→    this.loadMap(mapId, tx, ty, dir, true);
+   107→    if (bootScript) this.runScript(bootScript);
+   108→  }
+   109→
+   110→  /* ================= 地图加载 ================= */
+   111→
+   112→  loadMap(id: string, tx: number, ty: number, dir: Dir = 'down', silent = false) {
+   113→    this.mapId = id;
+   114→    this.map = MAPS[id];
+   115→    if (!this.map) { this.map = MAPS['s06_vent']; }
+   116→    this.px = tx * TILE + TILE / 2;
+   117→    this.py = ty * TILE + TILE - 6;
+   118→    this.dir = dir;
+   119→    this.entities = [];
+   120→    this.chargers = [];
+   121→    for (const ed of this.map.entities || []) {
+   122→      if (ed.hideIf && G.flags[ed.hideIf]) continue;
+   123→      if (ed.showIf && !G.flags[ed.showIf]) continue;
+   124→      if (this.entDead(ed.id)) continue;
+   125→      this.entities.push({
+   126→        def: ed, type: ed.type,
+   127→        x: ed.x * TILE + TILE / 2, y: ed.y * TILE + TILE - 6,
+   128→        tx: ed.x * TILE + TILE / 2, ty: ed.y * TILE + TILE - 6,
+   129→        dir: 'down', wpIdx: 0, state: 'patrol', alertT: 0, stepT: 0,
+   130→        pathIdx: 0, caughtCd: 0, active: true,
+   131→      });
+   132→    }
+   133→    // 充电桩扫描
+   134→    for (let y = 0; y < this.map.rows.length; y++) {
+   135→      for (let x = 0; x < this.map.rows[y].length; x++) {
+   136→        const l = this.map.legend[this.map.rows[y][x]];
+   137→        if (l?.interact === 'charge') this.chargers.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
+   138→      }
+   139→    }
+   140→    G.map = id; G.x = tx; G.y = ty; G.dir = dir;
+   141→    this.curMusic = this.map.music;
+   142→    this.banner = { text: this.map.name, t: 3 };
+   143→    if (!silent) autoSave();
+   144→    // onEnter 剧本
+   145→    const oe = this.map.onEnter;
+   146→    if (oe && !G.flags['entered_' + id]) {
+   147→      G.flags['entered_' + id] = true;
+   148→      this.runScript(oe);
+   149→    }
+   150→    this.updateCam(true);
+   151→  }
+   152→
+   153→  private entDead(id: string): boolean {
+   154→    const m = this.mapId;
+   155→    return !!(G.flags[`ent_${m}_${id}_kill`] || G.flags[`ent_${m}_${id}_spare`] || G.flags[`ent_${m}_${id}_flee`]);
+   156→  }
+   157→
+   158→  /* ================= 碰撞与格子 ================= */
+   159→
+   160→  legendAt(txp: number, typ: number) {
+   161→    if (typ < 0 || typ >= this.map.rows.length) return null;
+   162→    const row = this.map.rows[typ];
+   163→    if (txp < 0 || txp >= row.length) return null;
+   164→    return this.map.legend[row[txp]] || null;
+   165→  }
+   166→
+   167→  solidAt(txp: number, typ: number): boolean {
+   168→    const l = this.legendAt(txp, typ);
+   169→    if (!l) return true;
+   170→    if (!l.solid) return false;
+   171→    if (l.doorFlag && G.flags[l.doorFlag]) return false;
+   172→    if (l.doorKey && G.flags[`dk_${this.mapId}_${txp}_${typ}`]) return false;
+   173→    return true;
+   174→  }
+   175→
+   176→  private canWalk(x: number, y: number): boolean {
+   177→    const hw = 8, hh = 6;
+   178→    const pts: [number, number][] = [
+   179→      [x - hw, y - hh], [x + hw, y - hh], [x - hw, y + hh], [x + hw, y + hh],
+   180→    ];
+   181→    for (const [qx, qy] of pts) {
+   182→      if (this.solidAt(Math.floor(qx / TILE), Math.floor(qy / TILE))) return false;
+   183→    }
+   184→    // NPC 阻挡
+   185→    for (const n of this.map.npcs || []) {
+   186→      if (n.hideIf && G.flags[n.hideIf]) continue;
+   187→      const nx = n.x * TILE + TILE / 2, ny = n.y * TILE + TILE / 2;
+   188→      if (Math.abs(nx - x) < 20 && Math.abs(ny - (y - 8)) < 18) return false;
+   189→    }
+   190→    return true;
+   191→  }
+   192→
+   193→  get filtering(): boolean {
+   194→    return Input.held.has('filter') && G.energy > 0 && !this.filterLock;
+   195→  }
+   196→
+   197→  /* ================= 主循环 ================= */
+   198→
+   199→  update(dt: number) {
+   200→    this.time += dt;
+   201→    G.playtime += dt;
+   202→    this.particles.update(dt);
+   203→    if (this.banner.t > 0) this.banner.t -= dt;
+   204→    if (this.shakeT > 0) this.shakeT -= dt;
+   205→    if (this.flash) { this.flash.t += dt; if (this.flash.t > this.flash.dur) this.flash = null; }
+   206→
+   207→    // 淡入淡出
+   208→    if (this.fade) {
+   209→      this.fade.t += dt;
+   210→      const p = this.fade.t / this.fade.dur;
+   211→      if (p >= 1) {
+   212→        const cb = this.fade.cb;
+   213→        this.fade = null;
+   214→        if (cb) cb();
+   215→      }
+   216→      return;
+   217→    }
+   218→
+   219→    // 音乐
+   220→    if (this.curMusic) playMusic(this.curMusic);
+   221→    else stopMusic();
+   222→
+   223→    // 剧本运行
+   224→    if (this.script) { this.updateScript(dt); return; }
+   225→    // 对话/选择
+   226→    if (this.choice.active) { this.choice.update(dt); return; }
+   227→    if (this.dialog.active) { this.dialog.update(dt); return; }
+   228→
+   229→    // 菜单
+   230→    if (Input.pressed('menu')) {
+   231→      this.openMenu();
+   232→      return;
+   233→    }
+   234→
+   235→    // 自动行走
+   236→    // （剧本态处理）
+   237→
+   238→    // 认知过滤
+   239→    if (this.filtering) {
+   240→      G.energy = Math.max(0, G.energy - 12 * dt);
+   241→      if (G.energy <= 0) {
+   242→        this.filterLock = true;
+   243→        sfx('warn');
+   244→        this.dialog.open('【警告：生物电储备耗尽。认知过滤强制关闭。等待最低备用电量……】', '护具系统');
+   245→      }
+   246→    } else if (this.filterLock && G.energy > 10) {
+   247→      this.filterLock = false;
+   248→      sfx('filterOn');
+   249→    }
+   250→    if (Input.pressed('filter') && G.energy > 0 && !this.filterLock) sfx('filterOn');
+   251→
+   252→    // 移动
+   253→    let dx = 0, dy = 0;
+   254→    if (Input.held.has('left')) dx -= 1;
+   255→    if (Input.held.has('right')) dx += 1;
+   256→    if (Input.held.has('up')) dy -= 1;
+   257→    if (Input.held.has('down')) dy += 1;
+   258→    this.moving = !!(dx || dy);
+   259→    if (this.moving) {
+   260→      if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
+   261→      if (Math.abs(dx) > Math.abs(dy)) this.dir = dx > 0 ? 'right' : 'left';
+   262→      else this.dir = dy > 0 ? 'down' : 'up';
+   263→      const spd = 112;
+   264→      const nx = this.px + dx * spd * dt;
+   265→      const ny = this.py + dy * spd * dt;
+   266→      if (this.canWalk(nx, this.py)) this.px = nx;
+   267→      if (this.canWalk(this.px, ny)) this.py = ny;
+   268→      this.animT += dt * 7;
+   269→      this.stepT += dt;
+   270→      if (this.stepT > 0.26) {
+   271→        this.stepT = 0;
+   272→        this.onStep();
+   273→      }
+   274→    } else {
+   275→      this.animT = 0;
+   276→    }
+   277→    // 面向切换（不移动时）
+   278→    if (!this.moving) {
+   279→      if (Input.pressed('left')) this.dir = 'left';
+   280→      if (Input.pressed('right')) this.dir = 'right';
+   281→      if (Input.pressed('up')) this.dir = 'up';
+   282→      if (Input.pressed('down')) this.dir = 'down';
+   283→    }
+   284→
+   285→    // 交互
+   286→    if (Input.pressed('confirm')) this.interact();
+   287→
+   288→    // 充电桩
+   289→    for (const c of this.chargers) {
+   290→      if (dist(c.x, c.y, this.px, this.py - 8) < 56 && G.energy < 100) {
+   291→        G.energy = Math.min(100, G.energy + 22 * dt);
+   292→      }
+   293→    }
+   294→
+   295→    // 实体更新
+   296→    this.updateEntities(dt);
+   297→
+   298→    // 触发器
+   299→    this.checkTriggers();
+   300→
+   301→    this.updateCam(false);
+   302→  }
+   303→
+   304→  /* 每走一步 */
+   305→  private onStep() {
+   306→    const l = this.legendAt(Math.floor(this.px / TILE), Math.floor((this.py - 6) / TILE));
+   307→    if (l?.enc && this.map.enc) {
+   308→      this.encSteps++;
+   309→      if (rng() < this.map.enc.rate) {
+   310→        this.encSteps = 0;
+   311→        this.startEncounter();
+   312→      }
+   313→    }
+   314→  }
+   315→
+   316→  private startEncounter() {
+   317→    const pool = POOLS[this.map.enc!.pool] || ['flickerer'];
+   318→    const list: string[] = [];
+   319→    const n = pool.includes('mtf') || pool.includes('elite') ? (rng() < 0.4 ? 2 : 1) : 1;
+   320→    for (let i = 0; i < n; i++) list.push(pool[Math.floor(rng() * pool.length)]);
+   321→    sfx('encounter');
+   322→    this.launchBattle(list, { canFlee: true, music: 'battle' }, null);
+   323→  }
+   324→
+   325→  /* ================= 交互 ================= */
+   326→
+   327→  private frontTile(): { tx: number; ty: number } {
+   328→    const [dx, dy] = DIRV[this.dir];
+   329→    const fx = this.px + dx * TILE * 0.75;
+   330→    const fy = this.py - 10 + dy * TILE * 0.75;
+   331→    return { tx: Math.floor(fx / TILE), ty: Math.floor(fy / TILE) };
+   332→  }
+   333→
+   334→  private interact() {
+   335→    const { tx, ty } = this.frontTile();
+   336→    // NPC
+   337→    for (const n of this.map.npcs || []) {
+   338→      if (n.hideIf && G.flags[n.hideIf]) continue;
+   339→      if (n.showIf && !G.flags[n.showIf]) continue;
+   340→      if (Math.abs(n.x - tx) <= 0 && Math.abs(n.y - ty) <= 0 || (Math.abs(n.x * TILE + TILE / 2 - this.px) < 30 && Math.abs(n.y * TILE + TILE / 2 - (this.py - 10)) < 34)) {
+   341→        if (n.script) { this.runScript(n.script); return; }
+   342→      }
+   343→    }
+   344→    // 门
+   345→    for (const d of this.map.doors || []) {
+   346→      if (d.x === tx && d.y === ty) {
+   347→        if (d.needFlag && !G.flags[d.needFlag]) {
+   348→          this.dialog.open(d.lockedText || '（门锁死了。）', '');
+   349→          sfx('deny');
+   350→          return;
+   351→        }
+   352→        this.transferTo(d.to, d.tx, d.ty);
+   353→        return;
+   354→      }
+   355→    }
+   356→    // 图例交互
+   357→    const l = this.legendAt(tx, ty);
+   358→    if (!l) return;
+   359→    // 需要钥匙的门
+   360→    if (l.doorKey && !G.flags[`dk_${this.mapId}_${tx}_${ty}`]) {
+   361→      if (G.keyItems.includes(l.doorKey)) {
+   362→        G.flags[`dk_${this.mapId}_${tx}_${ty}`] = true;
+   363→        sfx('confirm');
+   364→        this.dialog.open('权限确认。液压门缓缓滑开。', '');
+   365→      } else {
+   366→        sfx('deny');
+   367→        this.dialog.open('（门锁死了。需要更高等级的权限卡。）', '');
+   368→      }
+   369→      return;
+   370→    }
+   371→    if (l.doorFlag && !G.flags[l.doorFlag]) {
+   372→      sfx('deny');
+   373→      this.dialog.open('（门锁死了。也许需要先完成什么。）', '');
+   374→      return;
+   375→    }
+   376→    if (l.interact) this.runToken(l.interact, tx, ty);
+   377→  }
+   378→
+   379→  /* 交互令牌 */
+   380→  private runToken(token: string, tx: number, ty: number) {
+   381→    const pkFlag = `pk_${this.mapId}_${tx}_${ty}`;
+   382→    if (token === 'save') {
+   383→      G.hp = G.maxhp;
+   384→      changeSanity(15);
+   385→      saveGame();
+   386→      autoSave();
+   387→      sfx('save');
+   388→      this.particles.spawn(tx * TILE + TILE / 2, ty * TILE + TILE / 2, 14, PAL.cyan, 40, 2, 0.8);
+   389→      this.dialog.open('* 你把坐标与状态写进护具存储器。【生命全满 · 精神+15 · 已记录】', '');
+   390→      return;
+   391→    }
+   392→    if (token === 'charge') {
+   393→      G.energy = 100;
+   394→      sfx('filterOn');
+   395→      this.dialog.open('* 生物电储备充满。排斥场功率：100%。', '');
+   396→      return;
+   397→    }
+   398→    if (token === 'heal') {
+   399→      G.hp = G.maxhp;
+   400→      changeSanity(10);
+   401→      sfx('heal');
+   402→      this.dialog.open('* 你在床铺上躺了一会儿。没有人守夜，但护具替你睁着眼。【生命全满 · 精神+10】', '');
+   403→      return;
+   404→    }
+   405→    if (token.startsWith('doc:')) {
+   406→      const id = token.slice(4);
+   407→      if (!hasDoc(id)) {
+   408→        addDoc(id);
+   409→        sfx('save');
+   410→        this.dialog.open(`* 档案已存入记录器：《${docTitle(id)}》。可以在菜单里随时阅读。`, '');
+   411→      } else {
+   412→        this.dialog.open('* 你已经读过这份档案。', '');
+   413→      }
+   414→      return;
+   415→    }
+   416→    if (token.startsWith('item:')) {
+   417→      const parts = token.split(':');
+   418→      const id = parts[1];
+   419→      const n = parts[2] ? parseInt(parts[2], 10) : 1;
+   420→      if (G.flags[pkFlag]) {
+   421→        this.dialog.open('* 翻遍了。空了。', '');
+   422→        return;
+   423→      }
+   424→      G.flags[pkFlag] = true;
+   425→      addItem(id, n);
+   426→      sfx('item');
+   427→      this.dialog.open(`* 获得物品：${ITEMS[id]?.name || id} ×${n}。`, '');
+   428→      return;
+   429→    }
+   430→    if (token.startsWith('key:')) {
+   431→      const id = token.slice(4);
+   432→      if (!G.keyItems.includes(id)) {
+   433→        addItem(id);
+   434→        sfx('item');
+   435→        this.dialog.open(`* 获得关键道具：${ITEMS[id]?.name || id}。`, '');
+   436→      } else {
+   437→        this.dialog.open('* 里面已经没有别的了。', '');
+   438→      }
+   439→      return;
+   440→    }
+   441→    if (token.startsWith('upgrade:')) {
+   442→      const id = token.slice(8);
+   443→      if (!G.flags['up_' + id]) {
+   444→        G.flags['up_' + id] = true;
+   445→        addItem(id);
+   446→        sfx('heal');
+   447→        this.dialog.open(`* 安装完成：${ITEMS[id]?.name || id}。护具性能提升。`, '');
+   448→      } else {
+   449→        this.dialog.open('* 已经装上了。', '');
+   450→      }
+   451→      return;
+   452→    }
+   453→    if (token.startsWith('note:')) {
+   454→      const key = token.slice(5);
+   455→      this.dialog.open('* ' + (NOTES[key] || '……'), '');
+   456→      return;
+   457→    }
+   458→    if (token.startsWith('script:')) {
+   459→      const id = token.slice(7);
+   460→      this.runScript(id);
+   461→      return;
+   462→    }
+   463→  }
+   464→
+   465→  /* 场景切换 */
+   466→  private transferTo(mapId: string, tx: number, ty: number) {
+   467→    sfx('confirm');
+   468→    this.fadeOut(() => {
+   469→      this.loadMap(mapId, tx, ty, this.dir);
+   470→      this.fadeIn();
+   471→    });
+   472→  }
+   473→
+   474→  /* ================= 实体逻辑 ================= */
+   475→
+   476→  private updateEntities(dt: number) {
+   477→    const px = this.px, py = this.py - 10;
+   478→    for (let i = this.entities.length - 1; i >= 0; i--) {
+   479→      const e = this.entities[i];
+   480→      if (e.caughtCd > 0) e.caughtCd -= dt;
+   481→
+   482→      if (e.type === 'mtf') {
+   483→        // 视野检测
+   484→        const dxp = px - e.x, dyp = py - e.y;
+   485→        const d = Math.hypot(dxp, dyp);
+   486→        const [fx, fy] = DIRV[e.dir];
+   487→        const conePx = (e.def.cone || 4) * TILE;
+   488→        const facing = (dxp * fx + dyp * fy) / (d || 1);
+   489→        if (e.state === 'patrol' && d < conePx && facing > 0.55) {
+   490→          if (!this.filtering) {
+   491→            e.state = 'alert';
+   492→            e.alertT = 1.0;
+   493→            sfx('warn');
+   494→          }
+   495→        }
+   496→        if (e.state === 'alert') {
+   497→          e.alertT -= dt;
+   498→          if (this.filtering) e.alertT -= dt * 2;
+   499→          if (e.alertT <= 0) {
+   500→            e.state = 'patrol';
+   501→          } else if (e.alertT < 0.4 || d < conePx * 0.7) {
+   502→            e.state = 'chase';
+   503→          }
+   504→        }
+   505→        if (e.state === 'chase') {
+   506→          const spd = (e.def.spd || 1.5) * TILE * 1.5;
+   507→          const a = Math.atan2(py - e.y, px - e.x);
+   508→          const nx = e.x + Math.cos(a) * spd * dt;
+   509→          const ny = e.y + Math.sin(a) * spd * dt;
+   510→          if (this.entCanWalk(nx, e.y)) e.x = nx;
+   511→          if (this.entCanWalk(e.x, ny)) e.y = ny;
+   512→          e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
+   513→          if (this.filtering) {
+   514→            e.alertT -= dt;
+   515→            if (e.alertT < -1.2) e.state = 'patrol';
+   516→          }
+   517→          if (dist(px, py, e.x, e.y) < 26 && e.caughtCd <= 0) {
+   518→            this.entityBattle(e);
+   519→            continue;
+   520→          }
+   521→        } else {
+   522→          // 巡逻
+   523→          const wps = e.def.waypoints || [];
+   524→          if (wps.length) {
+   525→            const wp = wps[e.wpIdx % wps.length];
+   526→            const wx = wp.x * TILE + TILE / 2, wy = wp.y * TILE + TILE - 6;
+   527→            const a = Math.atan2(wy - e.y, wx - e.x);
+   528→            const spd = (e.def.spd || 1.5) * TILE * 0.55;
+   529→            const mvx = Math.cos(a) * spd * dt, mvy = Math.sin(a) * spd * dt;
+   530→            if (this.entCanWalk(e.x + mvx, e.y + mvy)) { e.x += mvx; e.y += mvy; }
+   531→            e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
+   532→            if (dist(wx, wy, e.x, e.y) < 6) e.wpIdx++;
+   533→          }
+   534→        }
+   535→      } else if (e.type === 'flickerer') {
+   536→        // 闪烁者：哭泣天使。玩家迈步且雕像不在玩家视线扇区内时逼近
+   537→        if (this.moving && this.stepT < 0.05) {
+   538→          const dxp = e.x - px, dyp = e.y - py;
+   539→          const d = Math.hypot(dxp, dyp);
+   540→          if (d < TILE * 8) {
+   541→            const [fx, fy] = DIRV[this.dir];
+   542→            const facing = (dxp * fx + dyp * fy) / (d || 1);
+   543→            const inCone = facing > 0.5 && d < TILE * 7;
+   544→            if (!inCone && e.stepT <= 0) {
+   545→              e.stepT = 0.32;
+   546→              const a = Math.atan2(py - e.y, px - e.x);
+   547→              const nx = e.x + Math.sign(Math.cos(a)) * TILE;
+   548→              const ny = e.y + Math.sign(Math.sin(a)) * TILE;
+   549→              if (this.entCanWalk(nx, ny)) { e.x = nx; e.y = ny; }
+   550→              e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
+   551→            }
+   552→          }
+   553→        }
+   554→        e.stepT -= dt;
+   555→        if (dist(px, py, e.x, e.y) < 30 && e.caughtCd <= 0) {
+   556→          this.entityBattle(e);
+   557→          continue;
+   558→        }
+   559→      } else if (e.type === 'light') {
+   560→        // 探照灯
+   561→        const path = e.def.path || [];
+   562→        if (path.length) {
+   563→          const wp = path[e.pathIdx % path.length];
+   564→          const wx = wp.x * TILE + TILE / 2, wy = wp.y * TILE + TILE / 2;
+   565→          const spd = (e.def.spd || 2) * TILE * 0.5;
+   566→          const a = Math.atan2(wy - e.y, wx - e.x);
+   567→          e.x += Math.cos(a) * spd * dt;
+   568→          e.y += Math.sin(a) * spd * dt;
+   569→          if (dist(wx, wy, e.x, e.y) < 10) e.pathIdx++;
+   570→        }
+   571→        const r = e.def.radius || 80;
+   572→        if (dist(px, py, e.x, e.y) < r * 0.82 && e.caughtCd <= 0) {
+   573→          if (this.filtering) {
+   574→            // 过滤中：探照灯"看不见"你
+   575→          } else {
+   576→            e.caughtCd = 5;
+   577→            changeHp(-4);
+   578→            this.shakeT = 0.5;
+   579→            sfx('boom');
+   580→            this.dialog.open('* 探照灯咬住了你。普纽玛透镜后的枪口喷出火光。【生命-4】', '');
+   581→            this.launchBattle(['mtf'], { music: 'battle' }, null);
+   582→            continue;
+   583→          }
+   584→        }
+   585→      }
+   586→    }
+   587→  }
+   588→
+   589→  private entCanWalk(x: number, y: number): boolean {
+   590→    return !this.solidAt(Math.floor(x / TILE), Math.floor((y + 6) / TILE));
+   591→  }
+   592→
+   593→  private entityBattle(e: OwEntity) {
+   594→    e.caughtCd = 6;
+   595→    const enemies = (e.def.battle || 'mtf').split(',');
+   596→    const eid = e.def.id;
+   597→    this.launchBattle(enemies, { canFlee: false, music: 'battle' }, (r) => {
+   598→      G.flags[`ent_${this.mapId}_${eid}_${r === 'kill' ? 'kill' : r === 'spare' ? 'spare' : 'flee'}`] = true;
+   599→      const idx = this.entities.indexOf(e);
+   600→      if (idx >= 0) this.entities.splice(idx, 1);
+   601→      this.particles.spawn(e.x, e.y - 20, 20, r === 'kill' ? '#8f9aa3' : PAL.yellow, 60, 2, 0.9);
+   602→    });
+   603→  }
+   604→
+   605→  /* ================= 战斗发射 ================= */
+   606→
+   607→  private launchBattle(enemies: string[], opts: BattleOpts, onEnd: ((r: string) => void) | null) {
+   608→    const battle = new BattleScene({
+   609→      enemies,
+   610→      opts,
+   611→      ctrl: this.ctrl,
+   612→      onEnd: (r) => {
+   613→        this.ctrl.pop();
+   614→        if (opts.resultFlag) G.flags[opts.resultFlag] = r;
+   615→        if (onEnd) onEnd(r);
+   616→        this.curMusic = this.map.music;
+   617→      },
+   618→      onDeath: () => {
+   619→        this.ctrl.gameOver();
+   620→      },
+   621→    });
+   622→    this.ctrl.push(battle);
+   623→  }
+   624→
+   625→  /* ================= 触发器 ================= */
+   626→
+   627→  private checkTriggers() {
+   628→    const tx = Math.floor(this.px / TILE);
+   629→    const ty = Math.floor((this.py - 8) / TILE);
+   630→    for (const t of this.map.triggers || []) {
+   631→      if (t.hideIf && G.flags[t.hideIf]) continue;
+   632→      if (t.showIf && !G.flags[t.showIf]) continue;
+   633→      const key = `trg_${this.mapId}_${t.id}`;
+   634→      if (t.once && G.flags[key]) continue;
+   635→      const w = t.w || 1, h = t.h || 1;
+   636→      if (tx >= t.x && tx < t.x + w && ty >= t.y && ty < t.y + h) {
+   637→        if (t.once) G.flags[key] = true;
+   638→        if (t.script) this.runScript(t.script);
+   639→        return;
+   640→      }
+   641→    }
+   642→  }
+   643→
+   644→  /* ================= 剧本运行器 ================= */
+   645→
+   646→  runScript(id: string) {
+   647→    const steps = SCRIPTS[id];
+   648→    if (!steps) return;
+   649→    this.script = { steps: [...steps], i: 0, waitT: 0, waitBattle: false, waitChoice: false, autoWalk: null };
+   650→    this.dialog.active = false;
+   651→  }
+   652→
+   653→  private updateScript(dt: number) {
+   654→    const s = this.script!;
+   655→    if (s.waitBattle) return;
+   656→    if (s.autoWalk) {
+   657→      const [dx, dy] = DIRV[s.autoWalk.dir];
+   658→      this.dir = s.autoWalk.dir;
+   659→      const spd = 90;
+   660→      const nx = this.px + dx * spd * dt;
+   661→      const ny = this.py + dy * spd * dt;
+   662→      let moved = false;
+   663→      if (this.canWalk(nx, this.py)) { this.px = nx; moved = true; }
+   664→      if (this.canWalk(this.px, ny)) { this.py = ny; moved = true; }
+   665→      this.animT += dt * 7;
+   666→      if (!moved) s.autoWalk.remaining = 0;
+   667→      const key = s.autoWalk.dir === 'left' || s.autoWalk.dir === 'right' ? 'x' : 'y';
+   668→      const targetPx = (key === 'x' ? this.px : this.py);
+   669→      void targetPx;
+   670→      if (moved) {
+   671→        // 距离步进
+   672→        s.autoWalk.walked = (s.autoWalk.walked || 0) + spd * dt;
+   673→        if (s.autoWalk.walked >= TILE) {
+   674→          s.autoWalk.walked -= TILE;
+   675→          s.autoWalk.remaining -= 1;
+   676→          if (s.autoWalk.remaining <= 0) { s.autoWalk = null; this.animT = 0; }
+   677→        }
+   678→      } else {
+   679→        s.autoWalk = null;
+   680→      }
+   681→      return;
+   682→    }
+   683→    if (s.waitT > 0) { s.waitT -= dt; return; }
+   684→    if (this.choice.active) { this.choice.update(dt); return; }
+   685→    if (this.dialog.active) { this.dialog.update(dt); return; }
+   686→
+   687→    this.stepScript();
+   688→  }
+   689→
+   690→  private stepScript() {
+   691→    const s = this.script!;
+   692→    while (s.i < s.steps.length) {
+   693→      const st = s.steps[s.i++];
+   694→      switch (st.t) {
+   695→        case 'say': {
+   696→          this.dialog.open(st.text, st.who || '', () => this.stepScript());
+   697→          return;
+   698→        }
+   699→        case 'choice': {
+   700→          s.waitChoice = true;
+   701→          this.choice.open(st.title, st.opts, (id) => {
+   702→            if (st.key) G.flags[st.key] = id;
+   703→            G.flags.last_choice = id;
+   704→            this.stepScript();
+   705→          });
+   706→          return;
+   707→        }
+   708→        case 'flag': {
+   709→          G.flags[st.k] = st.v !== undefined ? st.v : true;
+   710→          break;
+   711→        }
+   712→        case 'if': {
+   713→          const branch = st.cond() ? st.then : (st.else || []);
+   714→          s.steps.splice(s.i, 0, ...branch);
+   715→          break;
+   716→        }
+   717→        case 'call': {
+   718→          const sub = SCRIPTS[st.id];
+   719→          if (sub) s.steps.splice(s.i, 0, ...sub);
+   720→          break;
+   721→        }
+   722→        case 'item': { addItem(st.id, st.n || 1); sfx('item'); break; }
+   723→        case 'take': { removeItem(st.id, st.n || 1); break; }
+   724→        case 'doc': {
+   725→          if (!hasDoc(st.id)) { addDoc(st.id); sfx('save'); }
+   726→          break;
+   727→        }
+   728→        case 'hp': { changeHp(st.d); break; }
+   729→        case 'sanity': { changeSanity(st.d); break; }
+   730→        case 'energy': { G.energy = clamp(G.energy + st.d, 0, 100); break; }
+   731→        case 'battle': {
+   732→          s.waitBattle = true;
+   733→          this.launchBattle(st.enemies, st.opts || {}, (r) => {
+   734→            if (st.opts?.resultFlag) G.flags[st.opts.resultFlag] = r;
+   735→            const sc = this.script;
+   736→            if (sc) { sc.waitBattle = false; this.stepScript(); }
+   737→          });
+   738→          return;
+   739→        }
+   740→        case 'wait': { s.waitT = st.ms / 1000; return; }
+   741→        case 'move': {
+   742→          s.autoWalk = { dir: st.dir, remaining: st.steps, walked: 0 } as any;
+   743→          return;
+   744→        }
+   745→        case 'face': { this.dir = st.dir; break; }
+   746→        case 'shake': { this.shakeT = (st.ms || 500) / 1000; break; }
+   747→        case 'fade': {
+   748→          if (st.out) { this.fadeOut(() => this.stepScript()); } else { this.fadeIn(() => this.stepScript()); }
+   749→          return;
+   750→        }
+   751→        case 'flash': {
+   752→          this.flash = { t: 0, dur: (st.ms || 800) / 1000, color: st.color || '#fff' };
+   753→          s.waitT = (st.ms || 800) / 1000;
+   754→          return;
+   755→        }
+   756→        case 'map': {
+   757→          this.fadeOut(() => {
+   758→            this.loadMap(st.id, st.x, st.y, st.dir || this.dir);
+   759→            this.fadeIn(() => this.stepScript());
+   760→          });
+   761→          return;
+   762→        }
+   763→        case 'music': {
+   764→          this.curMusic = st.id || '';
+   765→          break;
+   766→        }
+   767→        case 'sfx': { sfx(st.id); break; }
+   768→        case 'chapter': {
+   769→          this.ctrl.push(new ChapterCard(st.no, st.title, st.sub || '', () => {
+   770→            this.ctrl.pop();
+   771→            this.stepScript();
+   772→          }));
+   773→          return;
+   774→        }
+   775→        case 'ending': {
+   776→          this.script = null;
+   777→          this.ctrl.ending(st.id);
+   778→          return;
+   779→        }
+   780→        case 'fn': { st.fn(); break; }
+   781→      }
+   782→    }
+   783→    // 完成
+   784→    this.script = null;
+   785→  }
+   786→
+   787→  private fadeOut(cb: () => void) {
+   788→    this.fade = { t: 0, out: true, dur: 0.35, cb };
+   789→  }
+   790→  private fadeIn(cb?: () => void) {
+   791→    this.fade = { t: 0, out: false, dur: 0.35, cb: cb || null };
+   792→  }
+   793→
+   794→  /* 菜单（由 engine 提供 MenuScene） */
+   795→  menuHook: (() => void) | null = null;
+   796→  private openMenu() {
+   797→    if (this.menuHook) this.menuHook();
+   798→  }
+   799→
+   800→  /* ================= 相机 ================= */
+   801→
+   802→  private updateCam(snap: boolean) {
+   803→    const mw = this.map.rows[0].length * TILE;
+   804→    const mh = this.map.rows.length * TILE;
+   805→    const tx = clamp(this.px - W / 2, 0, Math.max(0, mw - W));
+   806→    const ty = clamp(this.py - H / 2 - 20, 0, Math.max(0, mh - H));
+   807→    if (snap) { this.camX = tx; this.camY = ty; }
+   808→    else {
+   809→      this.camX = lerp(this.camX, tx, 0.18);
+   810→      this.camY = lerp(this.camY, ty, 0.18);
+   811→    }
+   812→  }
+   813→
+   814→  /* ============================================================
+   815→   * 绘制
+   816→   * ============================================================ */
+   817→
+   818→  draw(g: CanvasRenderingContext2D) {
+   819→    g.fillStyle = PAL.bg;
+   820→    g.fillRect(0, 0, W, H);
+   821→    g.save();
+   822→    let sx = 0, sy = 0;
+   823→    if (this.shakeT > 0) { sx = (rng() - 0.5) * 10; sy = (rng() - 0.5) * 10; }
+   824→    // 低精神抖动
+   825→    if (G.sanity < 25) {
+   826→      sx += (rng() - 0.5) * (25 - G.sanity) * 0.35;
+   827→      sy += (rng() - 0.5) * (25 - G.sanity) * 0.35;
+   828→    }
+   829→    g.translate(Math.round(-this.camX + sx), Math.round(-this.camY + sy));
+   830→
+   831→    const t0x = Math.floor(this.camX / TILE) - 1;
+   832→    const t0y = Math.floor(this.camY / TILE) - 1;
+   833→    const t1x = t0x + W / TILE + 3;
+   834→    const t1y = t0y + H / TILE + 3;
+   835→
+   836→    // 地形层
+   837→    for (let ty = t0y; ty <= t1y; ty++) {
+   838→      for (let tx = t0x; tx <= t1x; tx++) {
+   839→        if (ty < 0 || ty >= this.map.rows.length) continue;
+   840→        const row = this.map.rows[ty];
+   841→        if (tx < 0 || tx >= row.length) continue;
+   842→        const ch = row[tx];
+   843→        const l = this.map.legend[ch];
+   844→        if (l?.tile) drawTile(g, l.tile, tx * TILE, ty * TILE, this.time);
+   845→        else { g.fillStyle = '#000'; g.fillRect(tx * TILE, ty * TILE, TILE, TILE); }
+   846→      }
+   847→    }
+   848→
+   849→    // 道具层（y 排序收集）
+   850→    interface Drawable { y: number; fn: () => void; }
+   851→    const draws: Drawable[] = [];
+   852→
+   853→    // 图例道具
+   854→    for (let ty = t0y; ty <= t1y; ty++) {
+   855→      for (let tx = t0x; tx <= t1x; tx++) {
+   856→        if (ty < 0 || ty >= this.map.rows.length) continue;
+   857→        const row = this.map.rows[ty];
+   858→        if (tx < 0 || tx >= row.length) continue;
+   859→        const ch = row[tx];
+   860→        const l = this.map.legend[ch];
+   861→        if (!l) continue;
+   862→        let propKey = l.prop;
+   863→        if (propKey === 'p_sw_off') {
+   864→          // 开关状态
+   865→          const sw = ch === 'w' ? 1 : ch === 'x' ? 2 : ch === 'y' ? 3 : ch === 'm' ? 0 : 0;
+   866→          if (ch === 'm') propKey = G.flags.maze_switch ? 'p_sw_on' : 'p_sw_off';
+   867→          else propKey = G.flags['sw_on_' + sw] ? 'p_sw_on' : 'p_sw_off';
+   868→        }
+   869→        if (l.doorFlag && G.flags[l.doorFlag]) continue;   // 门已开
+   870→        if (l.doorKey && G.flags[`dk_${this.mapId}_${tx}_${ty}`]) continue;
+   871→        if (propKey && SPR[propKey]) {
+   872→          const key = propKey;
+   873→          const dx = tx * TILE + TILE / 2, dy = ty * TILE + TILE;
+   874→          // 055 节点光晕
+   875→          if (key === 'p_case') {
+   876→            const pulse = 0.5 + Math.sin(this.time * 3) * 0.25;
+   877→            g.globalAlpha = pulse * 0.35;
+   878→            g.fillStyle = PAL.sanity;
+   879→            g.beginPath();
+   880→            g.arc(dx, dy - 14, 22, 0, Math.PI * 2);
+   881→            g.fill();
+   882→            g.globalAlpha = 1;
+   883→          }
+   884→          if (key === 'p_save') {
+   885→            const pulse = 0.4 + Math.sin(this.time * 2.4) * 0.2;
+   886→            g.globalAlpha = pulse * 0.4;
+   887→            g.fillStyle = PAL.cyan;
+   888→            g.beginPath();
+   889→            g.arc(dx, dy - 18, 20, 0, Math.PI * 2);
+   890→            g.fill();
+   891→            g.globalAlpha = 1;
+   892→          }
+   893→          draws.push({ y: dy, fn: () => drawSprite(g, key, dx, dy) });
+   894→        }
+   895→      }
+   896→    }
+   897→
+   898→    // 门（地图门）
+   899→    for (const d of this.map.doors || []) {
+   900→      const dx = d.x * TILE + TILE / 2, dy = d.y * TILE + TILE;
+   901→      draws.push({ y: dy, fn: () => drawSprite(g, 'p_door', dx, dy) });
+   902→    }
+   903→
+   904→    // NPC
+   905→    for (const n of this.map.npcs || []) {
+   906→      if (n.hideIf && G.flags[n.hideIf]) continue;
+   907→      if (n.showIf && !G.flags[n.showIf]) continue;
+   908→      const dx = n.x * TILE + TILE / 2, dy = n.y * TILE + TILE;
+   909→      const bob = Math.sin(this.time * 2 + n.x) * 1.5;
+   910→      draws.push({ y: dy, fn: () => drawSprite(g, n.sprite, dx, dy + bob) });
+   911→    }
+   912→
+   913→    // 实体
+   914→    for (const e of this.entities) {
+   915→      const dx = e.x, dy = e.y + 6;
+   916→      if (e.type === 'light') continue;   // 探照灯最后画
+   917→      let key = e.def.sprite || 'mtf';
+   918→      if (e.type === 'mtf') {
+   919→        const base = key.includes('elite') ? 'elite' : 'mtf';
+   920→        const frame = Math.floor(this.time * 5) % 2;
+   921→        key = `${base}_${e.dir}_${frame}`;
+   922→      }
+   923→      if (e.type === 'flickerer') {
+   924→        key = 'flickerer';
+   925→      }
+   926→      draws.push({
+   927→        y: dy,
+   928→        fn: () => {
+   929→          drawSprite(g, key, dx, dy);
+   930→          if (e.state === 'alert' || e.state === 'chase') {
+   931→            drawText(g, '!', dx - 3, dy - 60, PAL.danger, 16, true);
+   932→          }
+   933→        },
+   934→      });
+   935→    }
+   936→
+   937→    // 玩家
+   938→    const pframe = this.moving ? (Math.floor(this.animT) % 2) : 0;
+   939→    const pkey = `wilson_${this.dir}_${pframe}`;
+   940→    const alpha = this.filtering ? 0.45 : 1;
+   941→    draws.push({
+   942→      y: this.py,
+   943→      fn: () => {
+   944→        drawSprite(g, pkey, this.px, this.py, alpha);
+   945→        if (this.filtering) {
+   946→          g.globalAlpha = 0.25;
+   947→          g.strokeStyle = PAL.soulDash;
+   948→          g.lineWidth = 1;
+   949→          g.beginPath();
+   950→          g.arc(this.px, this.py - 20, 20 + Math.sin(this.time * 6) * 2, 0, Math.PI * 2);
+   951→          g.stroke();
+   952→          g.globalAlpha = 1;
+   953→        }
+   954→      },
+   955→    });
+   956→
+   957→    draws.sort((a, b) => a.y - b.y);
+   958→    for (const d of draws) d.fn();
+   959→
+   960→    // 探照灯（覆盖层）
+   961→    for (const e of this.entities) {
+   962→      if (e.type !== 'light') continue;
+   963→      const r = e.def.radius || 80;
+   964→      const grad = g.createRadialGradient(e.x, e.y, 4, e.x, e.y, r);
+   965→      grad.addColorStop(0, 'rgba(255,250,220,0.5)');
+   966→      grad.addColorStop(0.7, 'rgba(255,250,220,0.25)');
+   967→      grad.addColorStop(1, 'rgba(255,250,220,0)');
+   968→      g.fillStyle = grad;
+   969→      g.beginPath();
+   970→      g.arc(e.x, e.y, r, 0, Math.PI * 2);
+   971→      g.fill();
+   972→    }
+   973→
+   974→    // 视野锥（MTF）
+   975→    for (const e of this.entities) {
+   976→      if (e.type !== 'mtf') continue;
+   977→      const [fx, fy] = DIRV[e.dir];
+   978→      const len = (e.def.cone || 4) * TILE;
+   979→      const a = Math.atan2(fy, fx);
+   980→      const spread = 0.62;
+   981→      const coneAlpha = e.state === 'patrol' ? 0.13 : 0.3;
+   982→      g.globalAlpha = this.filtering ? coneAlpha * 0.3 : coneAlpha;
+   983→      g.fillStyle = e.state === 'patrol' ? '#e2b13c' : '#e05252';
+   984→      g.beginPath();
+   985→      g.moveTo(e.x, e.y - 10);
+   986→      g.arc(e.x, e.y - 10, len, a - spread, a + spread);
+   987→      g.closePath();
+   988→      g.fill();
+   989→      g.globalAlpha = 1;
+   990→    }
+   991→
+   992→    this.particles.draw(g);
+   993→    g.restore();
+   994→
+   995→    /* ---- 屏幕空间效果 ---- */
+   996→
+   997→    // 黑暗
+   998→    if (this.map.dark) {
+   999→      const grd = g.createRadialGradient(this.px - this.camX, this.py - this.camY - 20, 60, this.px - this.camX, this.py - this.camY - 20, 240);
+  1000→      grd.addColorStop(0, 'rgba(0,0,0,0)');
+  1001→      grd.addColorStop(1, `rgba(0,0,0,${this.map.dark})`);
+  1002→      g.fillStyle = grd;
+  1003→      g.fillRect(0, 0, W, H);
+  1004→    }
+  1005→
+  1006→    // 低精神：暗角 + 幻觉
+  1007→    if (G.sanity < 60) {
+  1008→      const k = (60 - G.sanity) / 60;
+  1009→      const grd = g.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 460);
+  1010→      grd.addColorStop(0, 'rgba(0,0,0,0)');
+  1011→      grd.addColorStop(1, `rgba(20,0,30,${0.25 + k * 0.4})`);
+  1012→      g.fillStyle = grd;
+  1013→      g.fillRect(0, 0, W, H);
+  1014→    }
+  1015→    if (G.sanity < 35) {
+  1016→      // 噪点
+  1017→      g.globalAlpha = 0.06 + (35 - G.sanity) * 0.004;
+  1018→      g.fillStyle = '#fff';
+  1019→      for (let i = 0; i < 30; i++) g.fillRect(rng() * W, rng() * H, 2, 2);
+  1020→      g.globalAlpha = 1;
+  1021→      // 幻觉剪影
+  1022→      if (Math.floor(this.time * 0.14) % 7 === 0 && this.time % 7 < 0.6) {
+  1023→        const hx = 80 + ((Math.floor(this.time * 0.14) * 137) % (W - 160));
+  1024→        drawSprite(g, 'flickerer', hx, 300, 0.22);
+  1025→      }
+  1026→    }
+  1027→
+  1028→    // 位置横幅
+  1029→    if (this.banner.t > 0) {
+  1030→      const a = clamp(this.banner.t, 0, 1);
+  1031→      g.globalAlpha = a;
+  1032→      drawText(g, this.banner.text, 24, 20, PAL.cyan, 15, true);
+  1033→      g.globalAlpha = 1;
+  1034→    }
+  1035→
+  1036→    // HUD
+  1037→    this.drawHud(g);
+  1038→
+  1039→    // 闪烁者接近警告
+  1040→    let near = false;
+  1041→    for (const e of this.entities) if (e.type === 'flickerer' && dist(e.x, e.y, this.px, this.py) < TILE * 2.2) near = true;
+  1042→    if (near && Math.floor(this.time * 3) % 2 === 0) {
+  1043→      g.globalAlpha = 0.15;
+  1044→      g.fillStyle = PAL.danger;
+  1045→      g.fillRect(0, 0, W, H);
+  1046→      g.globalAlpha = 1;
+  1047→    }
+  1048→
+  1049→    // 对话与选择
+  1050→    this.dialog.draw(g);
+  1051→    this.choice.draw(g);
+  1052→
+  1053→    // 淡入淡出
+  1054→    if (this.fade) {
+  1055→      const p = clamp(this.fade.t / this.fade.dur, 0, 1);
+  1056→      const a = this.fade.out ? p : 1 - p;
+  1057→      g.fillStyle = `rgba(2,3,4,${a})`;
+  1058→      g.fillRect(0, 0, W, H);
+  1059→    }
+  1060→    if (this.flash) {
+  1061→      const a = 1 - clamp(this.flash.t / this.flash.dur, 0, 1);
+  1062→      g.fillStyle = this.flash.color;
+  1063→      g.globalAlpha = a;
+  1064→      g.fillRect(0, 0, W, H);
+  1065→      g.globalAlpha = 1;
+  1066→    }
+  1067→  }
+  1068→
+  1069→  private drawHud(g: CanvasRenderingContext2D) {
+  1070→    const x = 12, y = H - 26;
+  1071→    const bar = (bx: number, by: number, w: number, v: number, max: number, color: string) => {
+  1072→      g.fillStyle = 'rgba(0,0,0,0.55)';
+  1073→      g.fillRect(bx - 1, by - 1, w + 2, 6);
+  1074→      g.fillStyle = '#20262c';
+  1075→      g.fillRect(bx, by, w, 4);
+  1076→      g.fillStyle = color;
+  1077→      g.fillRect(bx, by, w * clamp(v / max, 0, 1), 4);
+  1078→    };
+  1079→    drawText(g, 'HP', x, y, PAL.ui, 10);
+  1080→    bar(x + 18, y + 2, 60, G.hp, G.maxhp, PAL.hp);
+  1081→    drawText(g, '能', x + 88, y, PAL.ui, 10);
+  1082→    bar(x + 102, y + 2, 50, G.energy, 100, PAL.energy);
+  1083→    drawText(g, '神', x + 162, y, PAL.ui, 10);
+  1084→    bar(x + 176, y + 2, 50, G.sanity, 100, PAL.sanity);
+  1085→    // 档案计数
+  1086→    drawText(g, `档案 ${G.docs.length}/13`, W - 90, y, PAL.uiDim, 11);
+  1087→  }
+  1088→}
+  1089→
+  1090→/* 档案标题查询（延迟导入避免循环） */
+  1091→import { DOCS } from './story';
+  1092→function docTitle(id: string): string {
+  1093→  return DOCS[id]?.title || id;
+  1094→}
+  1095→

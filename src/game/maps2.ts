@@ -23,6 +23,7 @@ const desertRows = (() => {
     grid.push(row);
   }
   grid[2][4] = 'K'; grid[13][36] = 'B'; grid[5][16] = 'N';
+  grid[5][18] = 'F';   // GOC 篝火营地
   return grid.map((r) => r.join(''));
 })();
 
@@ -246,7 +247,7 @@ export const MAPS_B: Record<string, MapDef> = {
   /* ================= 第三章：横跨大陆 ================= */
 
   jrn_desert: {
-    id: 'jrn_desert', name: '荒漠公路 · 收费站', music: 'wild',
+    id: 'jrn_desert', name: '荒漠公路 · 苏醒之地', music: 'wild',
     legend: {
       '#': { tile: 'rock', solid: true },
       's': { tile: 'sand' },
@@ -257,21 +258,29 @@ export const MAPS_B: Record<string, MapDef> = {
       'B': { prop: 'p_barrel', solid: true, interact: 'item:battery' },
       'N': { prop: 'p_case', solid: true, interact: 'script:jrnOverpass' },
       'v': { tile: 'grate' },
+      'F': { prop: 'p_fire_0', solid: true, interact: 'script:gocFire' },
+      'G': { tile: 'dirt' },
     },
     enc: { rate: 0.1, pool: 'wildDeep' },
     rows: desertRows,
+    npcs: [
+      { id: 'goc1', x: 17, y: 5, sprite: 'npc_gocs', name: 'GOC士兵', dir: 'down', script: 'gocFire' },
+      { id: 'goc2', x: 14, y: 4, sprite: 'npc_gocs', name: 'GOC士兵', dir: 'down', script: 'gocFire' },
+      { id: 'goc3', x: 18, y: 4, sprite: 'npc_gocs', name: 'GOC军官', dir: 'down', script: 'gocFire' },
+    ],
     entities: [
       { id: 'f1', type: 'flickerer', x: 19, y: 11, sprite: 'flickerer', battle: 'flickerer' },
       { id: 'f2', type: 'flickerer', x: 20, y: 12, sprite: 'flickerer', battle: 'flickerer,flickerer' },
     ],
     triggers: [
-      { id: 'case', x: 2, y: 3, w: 5, h: 3, once: true, script: 'jrnCase' },
+      { id: 'case', x: 1, y: 6, w: 5, h: 3, once: true, script: 'jrnCase' },
+      { id: 'gocfire', x: 16, y: 6, w: 5, h: 2, once: true, script: 'gocFire' },
     ],
     doors: [
       { x: 0, y: 7, to: 's19_maze', tx: 21, ty: 6, silent: true },
       { x: 39, y: 7, to: 'jrn_city', tx: 3, ty: 9, silent: true },
     ],
-    onEnter: 'jrnIntro',
+    onEnter: 'jrnGap',
   },
 
   jrn_city: {
@@ -289,10 +298,12 @@ export const MAPS_B: Record<string, MapDef> = {
     },
     enc: { rate: 0.1, pool: 'city' },
     npcs: [
-      { id: 'bright', x: 8, y: 5, sprite: 'npc_bright', name: 'J.布莱特', dir: 'down', script: 'brightTalk' },
+      { id: 'girl', x: 8, y: 5, sprite: 'npc_girl', name: '兜帽少女', dir: 'down', script: 'girlTalk' },
     ],
     rows: cityRows,
     triggers: [
+      // 孩子事件（原著日记 0001-12）：进城后先遇到
+      { id: 'child', x: 3, y: 9, w: 4, h: 3, once: true, script: 'childEvent' },
       { id: 'touch', x: 15, y: 9, w: 5, h: 3, once: true, script: 'slenderTouch' },
     ],
     doors: [
@@ -388,6 +399,8 @@ export const MAPS_B: Record<string, MapDef> = {
     triggers: [
       { id: 'deep1', x: 6, y: 2, w: 5, h: 3, once: true, script: 's62Deep' },
       { id: 'bulk', x: 11, y: 9, w: 4, h: 1, once: true, script: 's62Bulkhead' },
+      // 闪烁者刀锋（原著日记 0001-15：砍到了我的一条腿）
+      { id: 'legwound', x: 6, y: 17, w: 5, h: 2, once: true, script: 's62LegWound' },
     ],
     doors: [
       { x: 11, y: 0, to: 'jrn_coast', tx: 12, ty: 11, silent: true },

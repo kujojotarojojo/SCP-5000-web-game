@@ -13,6 +13,7 @@ import { initTiles } from './tiles';
 import { sfx, playMusic, stopMusic, AudioSys } from './audio';
 import { OverworldScene } from './overworld';
 import { MenuScene } from './menu';
+import { DOC_COUNT } from './story';
 
 /* ============================================================
  * 标题场景
@@ -123,27 +124,31 @@ class HelpScene implements Scene {
   draw(g: CanvasRenderingContext2D) {
     g.fillStyle = '#020304';
     g.fillRect(0, 0, W, H);
-    drawText(g, '操 作 说 明', W / 2 - 52, 40, PAL.suit, 20, true);
+    drawText(g, '操 作 说 明', W / 2 - 52, 30, PAL.suit, 20, true);
     const lines: [string, string][] = [
       ['方向键 / WASD', '移动 · 战斗中移动灵魂'],
       ['Z / 回车 / 空格', '互动 · 对话 · 确认 · 攻击条停顿'],
       ['X / Esc', '取消 · 关闭'],
       ['C / Ctrl', '菜单（状态 / 物品 / 档案 / 系统）'],
       ['按住 Shift', '认知过滤（隐身潜行，消耗能量）/ 战斗中：排斥冲刺'],
+      ['F', '全屏切换（画面更大更清楚）'],
       ['', ''],
       ['战斗', '战斗·行动·物品·仁慈。敌人可通过"行动"失去战意，'],
       ['', '此时名字变黄，即可"仁慈→饶恕"。杀与不杀，都会被记住。'],
+      ['序章', '还没有护具时：没有武器，没有过滤。被看见就是死。'],
+      ['插叙', '有些故事不属于威尔逊。轮到别人讲故事时，你自会知道。'],
       ['存档', '发光的终端（记录点）：全回复 + 存档。'],
-      ['能量', '认知过滤与冲刺消耗。充电桩旁自动充能。'],
-      ['精神', '过低会产生幻觉。镇静剂与记录点可恢复。'],
+      ['能量/精神', '认知过滤与冲刺消耗能量；精神过低会产生幻觉。'],
+      ['按键失灵？', '请把输入法切换为英文(EN)，或点击一次游戏画面，'],
+      ['', '或使用页面上的"虚拟按键"。'],
     ];
-    let y = 84;
+    let y = 60;
     for (const [a, b] of lines) {
-      drawText(g, a, 56, y, PAL.cyan, 13, true);
-      drawText(g, b, 220, y, PAL.ui, 13);
-      y += 26;
+      drawText(g, a, 46, y, PAL.cyan, 12, true);
+      drawText(g, b, 200, y, PAL.ui, 12);
+      y += 24;
     }
-    drawText(g, '按 X 返回', W / 2 - 36, H - 30, PAL.uiDim, 12);
+    drawText(g, '按 X 返回', W / 2 - 36, H - 26, PAL.uiDim, 12);
   }
 }
 
@@ -217,7 +222,7 @@ class EndingScene implements Scene {
   isTrue = false;
 
   constructor(private eng: Engine, private id: 'A' | 'B') {
-    this.isTrue = id === 'A' && G.docs.length >= 13;
+    this.isTrue = id === 'A' && G.docs.length >= DOC_COUNT;
     if (id === 'A') this.buildA();
     else this.buildB();
   }
@@ -228,7 +233,7 @@ class EndingScene implements Scene {
       { text: '055 与 579 在坑底相遇。"它存在过"与"它存在过"，相互抵消。' },
       { text: '你没有听见爆炸。你听见的是静音——整个宇宙的静音。' },
       { text: '然后，世界像一台重启的终端，一行一行地回来了：' },
-      { text: '2020年1月2日，特外站点 Site-06-3。技师皮特罗·威尔逊在下班路上，忽然被一阵没有来由的悲伤击中。' },
+      { text: '2020年1月2日，特外站点-06。电网技师皮特罗·威尔逊在下班路上，忽然被一阵没有来由的悲伤击中。' },
       { text: '他在更衣室坐了十分钟。然后回家，煮了汤，睡了个好觉。' },
       { text: '第二天，全世界的人都做了同一个梦：一套黄色的护具，往一个深不见底的坑里跳。' },
       { text: '没有人记得梦的结尾。', color: PAL.cyan },
@@ -244,7 +249,7 @@ class EndingScene implements Scene {
       );
     } else {
       this.lines.push(
-        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 13 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
+        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 17 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
       );
     }
     this.lines.push({ text: '—— 结局 A · 为什么 ——', color: PAL.suit, big: true });
@@ -405,6 +410,7 @@ export class Engine implements EngineCtrl {
     };
     (window as any).__input = Input;
     (window as any).__eng = this;
+    import('./sprites').then(({ SPR }) => { (window as any).__spr = SPR; });
     initSprites();
     initTiles();
     loadCfg();
@@ -492,7 +498,7 @@ export class Engine implements EngineCtrl {
   }
 
   startGameAt(mapId: string, x: number, y: number) {
-    const ow = new OverworldScene(this, mapId, x, y, 'down', null);
+    const ow = new OverworldScene(this, mapId, x, y, 'down', undefined);
     ow.menuHook = () => {
       sfx('confirm');
       this.push(new MenuScene(this));

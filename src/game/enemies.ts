@@ -38,7 +38,7 @@ export interface BF {
   dt: number;
   state: Record<string, any>;
   spawn(b: Partial<Bullet>): Bullet;
-  staticFx: number;          // 0~1 静电强度（细长人影）
+  staticFx: number;          // 0~1 静电强度（被拉伸的人）
   flash: number;             // 黑闪
 }
 
@@ -179,7 +179,6 @@ const mtfPatterns: Pattern[] = [
           x: dir > 0 ? bf.box.x : bf.box.x + bf.box.w, y: bf.box.y + bf.box.h / 2,
           vx: dir * 170, vy: 0, r: 10, dmg: 4, color: '#e05252', type: 'beam', w: 18, h: bf.box.h, warn: 0.5,
         });
-        b.update = (bb) => { bb.h = bb.box ? bb.h : bb.h; };
       });
       every(bf, 'aim', 0.9, () => {
         const from = { x: bf.box.x + bf.box.w / 2, y: bf.box.y - 10 };
@@ -308,7 +307,7 @@ const echoPatterns: Pattern[] = [
   },
 ];
 
-/* ---------------- Sigma-66 队长（Boss） ---------------- */
+/* ---------------- Zeta-19 队长（Boss） ---------------- */
 
 const sigmaPatterns: Pattern[] = [
   { // 齐射横列
@@ -377,7 +376,7 @@ const sigmaPatterns: Pattern[] = [
   },
 ];
 
-/* ---------------- 细长人影（不可杀，坚持4回合） ---------------- */
+/* ---------------- 被拉伸的人（不可杀，坚持4回合） ---------------- */
 
 const slenderPatterns: Pattern[] = [
   { // 触手
@@ -525,11 +524,11 @@ export const ENEMIES: Record<string, EnemyDef> = {
   flickerer: {
     id: 'flickerer', name: '闪烁者', hp: 30, atk: 3, def: 0,
     sprite: 'b_flickerer',
-    checkText: '闪烁者 —— 收容失效的仿制品。ATK 3。它冻结在被注视的目光里。也许"静止"能教会它什么。',
+    checkText: '闪烁者 —— 穿着 MTF 制服的士兵石像。眼窝空无一物，手臂被刻成刀锋。ATK 3。你看着它们就无害；移开视线的那一刻，它们就动起来。',
     flavor: [
       '闪烁者一动不动。它好像在等待什么。',
-      '空气里全是灰尘的味道。',
-      '闪烁者表面裂开了一道新的缝。',
+      '空气里全是灰尘的味道。它像是在等你眨眼。',
+      '石像表面裂开了一道新的缝。臂刃在灯光下泛着石灰的白。',
       '你眨了一下眼。它近了半格。',
     ],
     talk: ['……', '（咔。）', '（石头摩擦声）', '（它没有眼睛，但它在看）'],
@@ -541,17 +540,17 @@ export const ENEMIES: Record<string, EnemyDef> = {
     patterns: flickererPatterns,
     dust: '#8f9aa3',
     onSpareText: '闪烁者失去了兴趣，退回黑暗。',
-    onKillText: '闪烁者碎成了一地混凝土。',
+    onKillText: '闪烁者碎成了一地混凝土块和断裂的臂刃。',
   },
   mtf: {
     id: 'mtf', name: 'MTF士兵', hp: 46, atk: 3, def: 1,
     sprite: 'b_mtf',
-    checkText: 'MTF 士兵 —— 执行指令5000-Σ的猎杀单位。ATK 3。他们的面罩后面是人。大概。',
+    checkText: 'MTF 士兵 —— 执行灭绝令的猎杀单位。ATK 3。他们的眼睛缺了点什么。大概。',
     flavor: [
       'MTF士兵的枪口稳稳地对着你。',
       '士兵的对讲机在响。他关掉了。',
       '他换弹匣的手停顿了半秒。',
-      '士兵的呼吸声透过面罩传出来。',
+      '士兵的呼吸声透过面罩传出来，平静得不像人。',
     ],
     talk: ['区域清除。', '确认目标。', '……目标是什么？', '指令收到。'],
     spareAt: 2,
@@ -570,14 +569,14 @@ export const ENEMIES: Record<string, EnemyDef> = {
   elite: {
     id: 'elite', name: 'MTF精英', hp: 85, atk: 4, def: 2,
     sprite: 'b_elite',
-    checkText: 'MTF 精英 —— Sigma-66 直属队。ATK 4 DEF 2。红色面罩。他们的指令是……冲突的。',
+    checkText: 'MTF 精英 —— Zeta-19 直属队。ATK 4 DEF 2。红色面罩。他们的指令是……冲突的。',
     flavor: [
       '精英的红面罩上反射着你的护具。',
       '他自言自语：「指令……冲突。」',
       '他的站位完美得像教科书。',
       '精英迟疑了。只有一瞬。',
     ],
-    talk: ['目标分析中。', '指令冲突。', '……Sigma-66？', '执行。'],
+    talk: ['目标分析中。', '指令冲突。', '……Zeta-19？', '执行。'],
     spareAt: 3,
     acts: [
       { name: '呼喊', id: 'call', run: (e) => { e.pacified++; return '「你们的家人也在清除名单上！想想！」他的呼吸乱了。'; } },
@@ -634,9 +633,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     onKillText: '你驱散了回响。头很疼。',
   },
   sigma: {
-    id: 'sigma', name: 'Sigma-66 队长', hp: 130, atk: 4, def: 2,
+    id: 'sigma', name: 'Zeta-19 队长', hp: 130, atk: 4, def: 2,
     sprite: 'b_sigma',
-    checkText: 'Sigma-66 队长 —— 指令的执行者。ATK 4 DEF 2。他的射击记录上没有一次脱靶。但他的对讲机里，有人一直在呼叫。',
+    checkText: 'Zeta-19 队长 —— 灭绝令的执行者。ATK 4 DEF 2。他的射击记录上没有一次脱靶。但他的对讲机里，有人一直在呼叫。',
     flavor: [
       '队长的战术目镜锁定着你。',
       '他的枪口在微微下压。',
@@ -646,8 +645,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     talk: ['非标准敌对个体。', '……你有名字？', '我的人没有回来。', '为什么是你走到这里？'],
     spareAt: 3,
     acts: [
-      { name: '质问命令', id: 'ask', run: (e) => { e.pacified++; return '「5000-Σ！你知道那是什么吗？是灭绝令！你杀的是我们！」他的枪口第一次晃了。'; } },
-      { name: '提及幸存者', id: 'civ', run: (e) => { e.pacified++; return '「绿水镇上还有活人。老人。孩子。他们不是任何人的食物。」他沉默了。'; } },
+      { name: '质问命令', id: 'ask', run: (e) => { e.pacified++; return '「你们自己签发的公告！灭除全人类！你杀的是我们！」他的枪口第一次晃了。'; } },
+      { name: '提及幸存者', id: 'civ', run: (e) => { e.pacified++; return '「绿水镇上还有活人。老人。孩子。他们做错了什么？」他沉默了。'; } },
       { name: '喊出「为什么」', id: 'why', run: (e) => {
         if (e.pacified >= 2) { e.pacified++; return '「为什么！」你吼得面罩嗡嗡作响。他放下枪，像卸下了整座山的重量。'; }
         return '你喊了出来。但他还在等你说别的什么。';
@@ -655,16 +654,16 @@ export const ENEMIES: Record<string, EnemyDef> = {
     ],
     patterns: sigmaPatterns,
     dust: '#39424d',
-    onSpareText: '队长关掉了对讲机。他把一条安全通道的坐标写在弹匣壳上，抛给你。',
+    onSpareText: '队长关掉了对讲机。他把一条安全通道的坐标写在弹壳上，抛给你。',
     onKillText: '队长靠着墙滑坐下去，红色的目镜暗了。他最后看了一眼西边的天空。',
   },
   slender: {
-    id: 'slender', name: '细长人影', hp: 999, atk: 4, def: 99,
+    id: 'slender', name: '被拉伸的人', hp: 999, atk: 4, def: 99,
     sprite: 'b_slender', yoff: 40,
-    checkText: '细长人影 —— ？？？？ ATK 4。你的武器对它没有意义。它不是来杀你的。活下来。',
+    checkText: '被拉伸的人 —— 像它周围的空间被拉伸了一样。ATK 4。你的武器对它没有意义。它不是来杀你的。活下来。',
     flavor: [
-      '它没有脸。你却觉得它在悲伤。',
-      '静电让你的面罩嗡嗡作响。',
+      '它周围的空间在扭曲。它的下巴成直角摆动。',
+      '静电让你的面罩嗡嗡作响。黑色的间隙像翅膀一样展开。',
       '它伸出手，又收回。',
       '空气变得很重。',
     ],
@@ -672,7 +671,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     spareAt: 999,
     acts: [
       { name: '观察', id: 'watch', run: () => '它的轮廓在抖。不是攻击姿态——是……敲门。它想给你看什么。' },
-      { name: '平复心绪', id: 'calm', run: () => '你想起了布莱特的话：别回头。心跳慢了下来。' },
+      { name: '平复心绪', id: 'calm', run: () => '你想起了珠宝店里那句话：「我希望你至少能找到你所寻找的东西。」心跳慢了下来。' },
     ],
     patterns: slenderPatterns,
     noKill: true,
@@ -683,14 +682,14 @@ export const ENEMIES: Record<string, EnemyDef> = {
   shadow: {
     id: 'shadow', name: '普纽玛之影', hp: 999, atk: 5, def: 99,
     sprite: 'b_shadow', yoff: 30,
-    checkText: '普纽玛之影 —— 心智圈的看守者之一。ATK 5。杀死你=它的失败；说服你=它的胜利？还是相反？坚持住。',
+    checkText: '普纽玛之影 —— 心智圈的看守者之一。ATK 5。他们不是被控制了，他们是"被解脱了"。坚持住。',
     flavor: [
       '无数只眼睛看着你。全部。',
-      '它在品尝你的恐惧。别给它太多。',
+      '它在推演你的每一种情绪。别给它太多。',
       '你想起绿水镇的篝火。力量回来了。',
       '影子的低语像涨潮。',
     ],
-    talk: ['你恨我们吗？', '痛苦是它的牧场。', '箱子。洞。你懂的。', '为什么不逃？'],
+    talk: ['你恨我们吗？', '第二份文件不是命令。', '箱子。洞。你懂的。', '为什么不逃？'],
     spareAt: 999,
     acts: [
       { name: '呐喊', id: 'shout', run: (e) => { e.mood++; return '「我不是任何人的工具！」无数只眼睛……眨了一下。'; } },

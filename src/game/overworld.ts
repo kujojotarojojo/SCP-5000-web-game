@@ -18,6 +18,7 @@ import { SCRIPTS, NOTES } from './scripts';
 import { Step, BattleOpts, ITEMS } from './story';
 import { POOLS, ENEMIES } from './enemies';
 import { BattleScene } from './battle';
+import { makeInterlude } from './interlude';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 const DIRV: Record<Dir, [number, number]> = {
@@ -72,8 +73,9 @@ interface ScriptState {
   i: number;
   waitT: number;
   waitBattle: boolean;
+  waitInterlude: boolean;
   waitChoice: boolean;
-  autoWalk: { dir: Dir; remaining: number } | null;
+  autoWalk: { dir: Dir; remaining: number; walked?: number } | null;
 }
 
 export class OverworldScene implements Scene {
@@ -112,9 +114,9 @@ export class OverworldScene implements Scene {
   loadMap(id: string, tx: number, ty: number, dir: Dir = 'down', silent = false) {
     this.mapId = id;
     this.map = MAPS[id];
-    if (!this.map) { this.map = MAPS['s06_vent']; }
+    if (!this.map) { this.map = MAPS['s06_cafe']; }
     this.px = tx * TILE + TILE / 2;
-    this.py = ty * TILE + TILE - 6;
+    this.py = ty * TILE + TILE - 8;   // -8 防止在紧邻底边墙的行嵌墙卡死
     this.dir = dir;
     this.entities = [];
     this.chargers = [];
@@ -191,7 +193,7 @@ export class OverworldScene implements Scene {
   }
 
   get filtering(): boolean {
-    return Input.held.has('filter') && G.energy > 0 && !this.filterLock;
+    return G.flags.suited && Input.held.has('filter') && G.energy > 0 && !this.filterLock;
   }
 
   /* ================= 主循环 ================= */
@@ -247,7 +249,7 @@ export class OverworldScene implements Scene {
       this.filterLock = false;
       sfx('filterOn');
     }
-    if (Input.pressed('filter') && G.energy > 0 && !this.filterLock) sfx('filterOn');
+    if (Input.pressed('filter') && G.flags.suited && G.energy > 0 && !this.filterLock) sfx('filterOn');
 
     // 移动
     let dx = 0, dy = 0;
@@ -510,11 +512,28 @@ export class OverworldScene implements Scene {
           if (this.entCanWalk(nx, e.y)) e.x = nx;
           if (this.entCanWalk(e.x, ny)) e.y = ny;
           e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
-          if (this.filtering) {
+          if (this.filtering || this.map.prologue) {
             e.alertT -= dt;
-            if (e.alertT < -1.2) e.state = 'patrol';
+            if (e.alertT < -1.6) e.state = 'patrol';
           }
           if (dist(px, py, e.x, e.y) < 26 && e.caughtCd <= 0) {
+            // 序章：无护具被发现 = 死亡
+            if (this.map.prologue) {
+              if (!this.deathPending) {
+                e.caughtCd = 6;
+                this.deathPending = true;
+                sfx('boom');
+                this.shakeT = 0.6;
+                this.dialog.open([
+                  '枪灯刺进你的眼睛。你听见护甲摩擦的声音、保险打开的声音，以及一个平静得可怕的声音——',
+                  'Zeta-19：发现一名未登记平民。确认。……完毕。',
+                  '皮特罗·威尔逊，2020年1月2日，卒于特外站点-06。',
+                ], '', () => {
+                  this.ctrl.gameOver();
+                });
+              }
+              continue;
+            }
             this.entityBattle(e);
             continue;
           }
@@ -646,13 +665,13 @@ export class OverworldScene implements Scene {
   runScript(id: string) {
     const steps = SCRIPTS[id];
     if (!steps) return;
-    this.script = { steps: [...steps], i: 0, waitT: 0, waitBattle: false, waitChoice: false, autoWalk: null };
+    this.script = { steps: [...steps], i: 0, waitT: 0, waitBattle: false, waitInterlude: false, waitChoice: false, autoWalk: null };
     this.dialog.active = false;
   }
 
   private updateScript(dt: number) {
     const s = this.script!;
-    if (s.waitBattle) return;
+    if (s.waitBattle || s.waitInterlude) return;
     if (s.autoWalk) {
       const [dx, dy] = DIRV[s.autoWalk.dir];
       this.dir = s.autoWalk.dir;
@@ -737,6 +756,15 @@ export class OverworldScene implements Scene {
           });
           return;
         }
+        case 'interlude': {
+          s.waitInterlude = true;
+          const il = makeInterlude(st.id, this.ctrl, () => {
+            const sc = this.script;
+            if (sc) { sc.waitInterlude = false; this.stepScript(); }
+          });
+          this.ctrl.push(il);
+          return;
+        }
         case 'wait': { s.waitT = st.ms / 1000; return; }
         case 'move': {
           s.autoWalk = { dir: st.dir, remaining: st.steps, walked: 0 } as any;
@@ -793,6 +821,7 @@ export class OverworldScene implements Scene {
 
   /* 菜单（由 engine 提供 MenuScene） */
   menuHook: (() => void) | null = null;
+  deathPending = false;
   private openMenu() {
     if (this.menuHook) this.menuHook();
   }
@@ -934,9 +963,10 @@ export class OverworldScene implements Scene {
       });
     }
 
-    // 玩家
+    // 玩家（护具/平民形态）
     const pframe = this.moving ? (Math.floor(this.animT) % 2) : 0;
-    const pkey = `wilson_${this.dir}_${pframe}`;
+    const prefix = G.flags.suited ? 'wilson' : 'wilsonciv';
+    const pkey = `${prefix}_${this.dir}_${pframe}`;
     const alpha = this.filtering ? 0.45 : 1;
     draws.push({
       y: this.py,
@@ -1078,17 +1108,21 @@ export class OverworldScene implements Scene {
     };
     drawText(g, 'HP', x, y, PAL.ui, 10);
     bar(x + 18, y + 2, 60, G.hp, G.maxhp, PAL.hp);
-    drawText(g, '能', x + 88, y, PAL.ui, 10);
-    bar(x + 102, y + 2, 50, G.energy, 100, PAL.energy);
-    drawText(g, '神', x + 162, y, PAL.ui, 10);
-    bar(x + 176, y + 2, 50, G.sanity, 100, PAL.sanity);
+    let ex = x + 88;
+    if (G.flags.suited) {
+      drawText(g, '能', ex, y, PAL.ui, 10);
+      bar(ex + 14, y + 2, 50, G.energy, 100, PAL.energy);
+      ex += 74;
+    }
+    drawText(g, '神', ex, y, PAL.ui, 10);
+    bar(ex + 14, y + 2, 50, G.sanity, 100, PAL.sanity);
     // 档案计数
-    drawText(g, `档案 ${G.docs.length}/13`, W - 90, y, PAL.uiDim, 11);
+    drawText(g, `档案 ${G.docs.length}/${DOC_COUNT}`, W - 100, y, PAL.uiDim, 11);
   }
 }
 
 /* 档案标题查询（延迟导入避免循环） */
-import { DOCS } from './story';
+import { DOCS, DOC_COUNT } from './story';
 function docTitle(id: string): string {
   return DOCS[id]?.title || id;
 }

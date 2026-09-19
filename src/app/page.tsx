@@ -2,7 +2,7 @@
 
 /**
  * SCP-5000：绝对排斥 —— 传说之下式像素 RPG
- * Canvas 640×480 · 整数缩放 · 键盘 + 触屏控制
+ * Canvas 640×480 · 整数/自适应缩放 · 全屏 · 键盘 + 触屏控制
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
@@ -11,8 +11,12 @@ import { Input, KeyName } from '@/game/core';
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [isTouch, setIsTouch] = useState(false);
+  const [forceVk, setForceVk] = useState(false);   // 桌面端虚拟按键开关
   const [scale, setScale] = useState(1);
+  const [fs, setFs] = useState(false);
+  const [fsErr, setFsErr] = useState('');
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -21,24 +25,65 @@ export default function Home() {
     canvas.height = 480;
     mountGame(canvas);
 
-    const onResize = () => {
+    const compute = () => {
       const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-      const pad = touch ? 190 : 24;
-      const availW = window.innerWidth - 16;
-      const availH = window.innerHeight - pad;
+      const inFs = !!document.fullscreenElement;
+      setFs(inFs);
+      let availW: number, availH: number;
+      if (inFs) {
+        availW = window.innerWidth - 8;
+        availH = window.innerHeight - 8;
+      } else {
+        const pad = touch ? 200 : 16;
+        availW = window.innerWidth - 12;
+        availH = window.innerHeight - pad;
+      }
       let s = Math.min(availW / 640, availH / 480);
-      if (s >= 1) s = Math.floor(s);
-      s = Math.max(0.4, s);
+      if (!inFs && s >= 1) s = Math.floor(s);      // 窗口模式整数缩放
+      else s = Math.max(0.4, Math.floor(s * 20) / 20);  // 全屏允许小数填充
       setScale(s);
       setIsTouch(touch);
     };
-    const raf = requestAnimationFrame(onResize);
-    window.addEventListener('resize', onResize);
+    const raf = requestAnimationFrame(compute);
+    window.addEventListener('resize', compute);
+    document.addEventListener('fullscreenchange', compute);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', compute);
+      document.removeEventListener('fullscreenchange', compute);
       getEngine()?.destroy();
     };
+  }, []);
+
+  const toggleFs = useCallback(async () => {
+    setFsErr('');
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await wrapRef.current?.requestFullscreen();
+      }
+    } catch {
+      setFsErr('浏览器限制了网页全屏（可能位于内嵌框架中）。请尝试按 F11 使用浏览器原生全屏。');
+      setTimeout(() => setFsErr(''), 5000);
+    }
+  }, []);
+
+  // F 键切换全屏（不与游戏按键冲突）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'f' || e.key === 'F') {
+        if (e.target instanceof HTMLInputElement) return;
+        e.preventDefault();
+        toggleFs();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleFs]);
+
+  const focusCanvas = useCallback(() => {
+    canvasRef.current?.focus({ preventScroll: true });
   }, []);
 
   const vk = useCallback((key: KeyName, down: boolean) => (e: React.PointerEvent) => {
@@ -48,85 +93,117 @@ export default function Home() {
   }, []);
 
   const btn = 'select-none touch-none flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900/80 text-zinc-200 font-bold active:bg-amber-900/70 active:border-amber-600 shadow-lg';
+  const showVk = isTouch || forceVk;
 
   return (
-    <main className="flex min-h-screen w-full flex-col items-center justify-start bg-[#04060a] text-zinc-200">
-      {/* 顶部信息条 */}
-      <div className="hidden md:flex w-full max-w-4xl items-center justify-between px-4 pt-3 pb-1">
-        <span className="text-[13px] font-bold tracking-widest text-amber-500/90">
-          SCP-5000 · 绝对排斥
-        </span>
-        <span className="text-[11px] text-zinc-500">
-          方向键/WASD 移动 · Z 互动 · Shift 认知过滤 · C 菜单
-        </span>
+    <main className="flex min-h-screen w-full flex-col items-center justify-start bg-[#04060a] text-zinc-200" onPointerDown={focusCanvas}>
+      {/* 顶部信息条（全屏时隐藏） */}
+      {!fs && (
+        <div className="hidden md:flex w-full max-w-4xl items-center justify-between px-4 pt-2 pb-1">
+          <span className="text-[13px] font-bold tracking-widest text-amber-500/90">
+            SCP-5000 · 绝对排斥
+          </span>
+          <span className="flex items-center gap-3 text-[11px] text-zinc-500">
+            <button
+              className="px-2 py-0.5 rounded border border-zinc-700 hover:border-amber-600 hover:text-amber-400 transition-colors"
+              onClick={() => setForceVk((v) => !v)}
+            >{forceVk ? '关闭虚拟按键' : '虚拟按键'}</button>
+            <span>方向键/WASD 移动 · Z 互动 · Shift 认知过滤 · C 菜单 · F 全屏</span>
+          </span>
+        </div>
+      )}
+
+      {/* 游戏包装层（全屏目标） */}
+      <div
+        ref={wrapRef}
+        className={fs ? 'fixed inset-0 z-50 flex items-center justify-center bg-black' : 'relative flex items-center justify-center w-full'}
+        style={fs ? { background: '#000' } : undefined}
+      >
+        <div className="relative">
+          <canvas
+            ref={canvasRef}
+            tabIndex={0}
+            className="block outline-none"
+            style={{
+              width: 640 * scale,
+              height: 480 * scale,
+              imageRendering: 'pixelated',
+              boxShadow: fs ? 'none' : '0 0 60px rgba(216,164,58,0.08), 0 0 4px rgba(0,0,0,0.8)',
+              background: '#020304',
+              touchAction: 'none',
+            }}
+          />
+          {/* 全屏按钮 */}
+          <button
+            className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-md border border-zinc-700/80 bg-black/60 text-zinc-300 text-xs font-bold hover:border-amber-500 hover:text-amber-300 transition-colors backdrop-blur-sm"
+            onClick={toggleFs}
+            title="全屏 (F)"
+          >{fs ? '⤢ 退出全屏' : '⛶ 全屏'}</button>
+        </div>
+
+        {/* 触屏/虚拟控制（全屏内显示） */}
+        {showVk && (
+          <div className={fs
+            ? 'fixed inset-x-0 bottom-0 z-30 flex items-end justify-between px-4 pb-4 pointer-events-none'
+            : 'fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-4 pointer-events-none'}>
+            {/* 方向键 */}
+            <div className="pointer-events-auto grid grid-cols-3 grid-rows-3 gap-1" style={{ width: 168, height: 168 }}>
+              <span />
+              <button className={btn} onPointerDown={vk('up', true)} onPointerUp={vk('up', false)} onPointerLeave={vk('up', false)} onPointerCancel={vk('up', false)}>▲</button>
+              <span />
+              <button className={btn} onPointerDown={vk('left', true)} onPointerUp={vk('left', false)} onPointerLeave={vk('left', false)} onPointerCancel={vk('left', false)}>◀</button>
+              <span />
+              <button className={btn} onPointerDown={vk('right', true)} onPointerUp={vk('right', false)} onPointerLeave={vk('right', false)} onPointerCancel={vk('right', false)}>▶</button>
+              <span />
+              <button className={btn} onPointerDown={vk('down', true)} onPointerUp={vk('down', false)} onPointerLeave={vk('down', false)} onPointerCancel={vk('down', false)}>▼</button>
+              <span />
+            </div>
+
+            {/* 动作键 */}
+            <div className="pointer-events-auto flex items-end gap-2">
+              <div className="flex flex-col gap-2">
+                <button
+                  className={btn + ' !bg-cyan-900/60 !border-cyan-700 text-[11px]'}
+                  style={{ width: 52, height: 40 }}
+                  onPointerDown={vk('menu', true)} onPointerUp={vk('menu', false)} onPointerLeave={vk('menu', false)}
+                >菜单</button>
+                <button
+                  className={btn + ' !bg-sky-900/60 !border-sky-700 text-[11px]'}
+                  style={{ width: 52, height: 48 }}
+                  onPointerDown={vk('filter', true)} onPointerUp={vk('filter', false)} onPointerLeave={vk('filter', false)}
+                >滤过</button>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button
+                  className={btn}
+                  style={{ width: 56, height: 48 }}
+                  onPointerDown={vk('cancel', true)} onPointerUp={vk('cancel', false)} onPointerLeave={vk('cancel', false)}
+                >X</button>
+                <button
+                  className={btn + ' !bg-amber-900/70 !border-amber-600 !text-amber-200'}
+                  style={{ width: 72, height: 72 }}
+                  onPointerDown={vk('confirm', true)} onPointerUp={vk('confirm', false)} onPointerLeave={vk('confirm', false)}
+                >Z</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 游戏画布 */}
-      <div className="relative flex items-center justify-center" style={{ width: '100%' }}>
-        <canvas
-          ref={canvasRef}
-          className="block"
-          style={{
-            width: 640 * scale,
-            height: 480 * scale,
-            imageRendering: 'pixelated',
-            boxShadow: '0 0 60px rgba(216,164,58,0.08), 0 0 4px rgba(0,0,0,0.8)',
-            background: '#020304',
-            touchAction: 'none',
-          }}
-        />
-      </div>
-
-      {/* 触屏控制 */}
-      {isTouch && (
-        <div className="fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-4 pointer-events-none">
-          {/* 方向键 */}
-          <div className="pointer-events-auto grid grid-cols-3 grid-rows-3 gap-1" style={{ width: 168, height: 168 }}>
-            <span />
-            <button className={btn} onPointerDown={vk('up', true)} onPointerUp={vk('up', false)} onPointerLeave={vk('up', false)} onPointerCancel={vk('up', false)}>▲</button>
-            <span />
-            <button className={btn} onPointerDown={vk('left', true)} onPointerUp={vk('left', false)} onPointerLeave={vk('left', false)} onPointerCancel={vk('left', false)}>◀</button>
-            <span />
-            <button className={btn} onPointerDown={vk('right', true)} onPointerUp={vk('right', false)} onPointerLeave={vk('right', false)} onPointerCancel={vk('right', false)}>▶</button>
-            <span />
-            <button className={btn} onPointerDown={vk('down', true)} onPointerUp={vk('down', false)} onPointerLeave={vk('down', false)} onPointerCancel={vk('down', false)}>▼</button>
-            <span />
-          </div>
-
-          {/* 动作键 */}
-          <div className="pointer-events-auto flex items-end gap-2">
-            <div className="flex flex-col gap-2">
-              <button
-                className={btn + ' !bg-cyan-900/60 !border-cyan-700 text-[11px]'}
-                style={{ width: 52, height: 40 }}
-                onPointerDown={vk('menu', true)} onPointerUp={vk('menu', false)} onPointerLeave={vk('menu', false)}
-              >菜单</button>
-              <button
-                className={btn + ' !bg-sky-900/60 !border-sky-700 text-[11px]'}
-                style={{ width: 52, height: 48 }}
-                onPointerDown={vk('filter', true)} onPointerUp={vk('filter', false)} onPointerLeave={vk('filter', false)}
-              >滤过</button>
-            </div>
-            <div className="flex flex-col gap-2">
-              <button
-                className={btn}
-                style={{ width: 56, height: 48 }}
-                onPointerDown={vk('cancel', true)} onPointerUp={vk('cancel', false)} onPointerLeave={vk('cancel', false)}
-              >X</button>
-              <button
-                className={btn + ' !bg-amber-900/70 !border-amber-600 !text-amber-200'}
-                style={{ width: 72, height: 72 }}
-                onPointerDown={vk('confirm', true)} onPointerUp={vk('confirm', false)} onPointerLeave={vk('confirm', false)}
-              >Z</button>
-            </div>
-          </div>
+      {/* 全屏失败提示 */}
+      {fsErr && (
+        <div className="mt-2 px-3 py-1.5 rounded border border-amber-700/60 bg-amber-950/40 text-amber-300 text-xs max-w-[600px] text-center">
+          {fsErr}
         </div>
       )}
 
       {/* 底部说明（桌面端） */}
-      <footer className="mt-2 hidden md:block text-[11px] text-zinc-600 pb-3">
-        基于 SCP Foundation 世界观 · 原作 SCP-5000 by Tanhony · CC BY-SA 3.0 · 战斗：战斗 / 行动 / 物品 / 仁慈
-      </footer>
+      {!fs && (
+        <footer className="mt-2 hidden md:flex flex-col items-center gap-1 text-[11px] text-zinc-600 pb-3">
+          <span>基于 SCP Foundation 世界观 · 原作 SCP-5000 by Tanhony · CC BY-SA 3.0 · 战斗：战斗 / 行动 / 物品 / 仁慈</span>
+          <span className="text-zinc-700">若字母键(WASD/Z/X)无响应：请将输入法切换为英文(EN)状态，或点击游戏画面一次，或使用上方「虚拟按键」</span>
+        </footer>
+      )}
     </main>
   );
 }
