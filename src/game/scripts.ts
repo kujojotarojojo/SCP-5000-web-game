@@ -768,7 +768,7 @@ export const SCRIPTS: Record<string, Step[]> = {
     { t: 'say', who: '普纽玛之影', text: '收容它是不可能的。它的收容间，是你们每个人的头骨。基金会没有背叛人类。基金会是唯一……尽责的。' },
     { t: 'say', who: '普纽玛之影', text: '而你，技师。你带着那只箱子走了一整块大陆。你以为是你在走？是"账本之外"的一切，在推着你走。现在，最后一个问题——' },
     { t: 'say', who: '普纽玛之影', text: '你，恨我们吗？' },
-    { t: 'battle', id: 'final', enemies: ['shadow'], opts: { music: 'boss', resultFlag: 'final_result' } },
+    { t: 'battle', id: 'final', enemies: ['shadow'], opts: { music: 'boss', noKill: true, surviveTurns: 5, introText: '无数只眼睛，全部睁开了。', resultFlag: 'final_result' } },
     { t: 'say', who: '普纽玛之影', text: '……你不恨。你只是想明白。（无数只眼睛，一只接一只地闭上）去吧。坑在那里。箱子在你手里。答案……在你跳下去之后。' },
     { t: 'flag', k: 'final_done' },
   ],

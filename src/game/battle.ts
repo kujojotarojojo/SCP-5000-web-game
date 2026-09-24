@@ -235,6 +235,11 @@ export class BattleScene implements Scene {
         if (e.pacified >= e.def.spareAt && e.def.spareAt < 999) {
           text += '——它的名字变成了黄色。可以选择「仁慈 → 饶恕」。';
         }
+        // 行动削弱（普纽玛之影）：情绪累积会钝化弹幕锋芒
+        if (e.mood > 0 && e.def.id === 'shadow') {
+          const weak = Math.min(3, Math.floor(e.mood / 3));
+          if (weak > 0) text += `（影子的低语钝了——弹幕伤害-${weak}。）`;
+        }
         this.typer.set(text);
         this.phase = 'text'; this.afterText = 'enemy';
       } else if (which === 'items') {
@@ -488,7 +493,9 @@ export class BattleScene implements Scene {
       // 碰撞
       if (this.soulInv <= 0 && b.t >= (b.warn || 0)) {
         if (this.hitSoul(b)) {
-          const dmg = Math.max(1, b.dmg);
+          // 行动削弱：高情绪值敌人的弹幕锋芒被钝化（每3点情绪-1，最低-3）
+          const weak = Math.min(3, Math.floor((this.patternEnemy?.mood || 0) / 3));
+          const dmg = Math.max(1, b.dmg - weak);
           G.hp = Math.max(0, G.hp - dmg);
           this.soulInv = 1.0;
           this.shake = 0.3;
