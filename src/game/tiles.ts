@@ -122,9 +122,17 @@ export function initTiles() {
       g.moveTo(4, 2); g.lineTo(10, 12); g.lineTo(8, 24);
       g.moveTo(22, 6); g.lineTo(26, 18);
       g.stroke();
+      // 褪色中线（每 4 块出现一段）
+      if (r() < 0.3) {
+        g.fillStyle = 'rgba(190,170,90,0.28)';
+        g.fillRect(6, 14, 10, 2);
+        g.fillRect(20, 14, 6, 2);
+      }
       // 轮胎磨痕
       g.fillStyle = 'rgba(40,43,47,0.6)';
       g.fillRect(0, 13, 32, 2); g.fillRect(0, 20, 32, 2);
+      // 碎石
+      if (r() < 0.4) { g.fillStyle = '#4a4e54'; g.fillRect(Math.floor(r() * 30), Math.floor(r() * 30), 1, 1); }
     }),
   };
   TILES.sand = {
@@ -147,7 +155,7 @@ export function initTiles() {
     }),
   };
   TILES.water = {
-    fps: 3,
+    fps: 4,
     cv: mk((g, r, f) => {
       const grd = g.createLinearGradient(0, 0, 0, 32);
       grd.addColorStop(0, '#17313e');
@@ -158,14 +166,20 @@ export function initTiles() {
       g.strokeStyle = '#2b5468';
       g.lineWidth = 1;
       g.beginPath();
-      const off = [0, 5, 10][f];
+      const off = [0, 4, 8, 12][f];
       g.moveTo(2, (8 + off) % 32); g.quadraticCurveTo(16, (4 + off) % 32, 30, (8 + off) % 32);
       g.moveTo(2, (22 + off) % 32); g.quadraticCurveTo(16, (18 + off) % 32, 30, (22 + off) % 32);
       g.stroke();
+      // 浪尖亮线
+      g.strokeStyle = 'rgba(140,200,220,0.25)';
+      g.beginPath();
+      g.moveTo(4, (7 + off) % 32); g.quadraticCurveTo(16, (3 + off) % 32, 28, (7 + off) % 32);
+      g.stroke();
       // 高光碎点
-      g.fillStyle = 'rgba(120,180,200,0.35)';
+      g.fillStyle = 'rgba(120,180,200,0.4)';
       g.fillRect((5 + off * 3) % 30, (15 + off) % 30, 2, 1);
-    }, 3),
+      if (r() < 0.5) g.fillRect((22 + off * 2) % 30, (25 + off) % 30, 1, 1);
+    }, 4),
   };
   TILES.rubble = {
     encounter: true,
@@ -252,12 +266,20 @@ export function initTiles() {
       g.fillRect(0, 0, 32, 6);
       g.fillStyle = '#3d4750';
       g.fillRect(0, 6, 32, 2);
+      // 顶缘灯带（微弱）
+      g.fillStyle = 'rgba(120,180,190,0.12)';
+      g.fillRect(0, 8, 32, 1);
       // 竖向筋
       for (let x = 3; x < 32; x += 8) {
         g.fillStyle = '#1d242b';
-        g.fillRect(x, 8, 2, 21);
+        g.fillRect(x, 10, 2, 19);
+        g.fillStyle = '#232b33';
+        g.fillRect(x + 2, 10, 1, 19);
       }
       noise(g, r, ['#1a2026', '#151a1f', '#20272e'], 26);
+      // 铆钉
+      g.fillStyle = '#333d47';
+      for (let x = 6; x < 32; x += 12) g.fillRect(x, 13, 2, 2);
       g.fillStyle = '#10141a';
       g.fillRect(0, 29, 32, 3);
     }),

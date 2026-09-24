@@ -6,8 +6,8 @@
 
 import {
   Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng,
-  DialogBox, ChoiceBox, Particles, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
-  addItem, removeItem,
+  DialogBox, ChoiceBox, Particles, Rings, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
+  addItem, removeItem, drawPanel, drawRule, drawCRT,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { TILES, drawTile } from './tiles';
@@ -24,6 +24,31 @@ type Dir = 'up' | 'down' | 'left' | 'right';
 const DIRV: Record<Dir, [number, number]> = {
   up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
 };
+
+/* 墙体投影贴图（预烘焙，避免每帧创建渐变） */
+let SHADOW_IMG: HTMLCanvasElement | null = null;
+function shadowImg(): HTMLCanvasElement {
+  if (SHADOW_IMG) return SHADOW_IMG;
+  const cv = document.createElement('canvas');
+  cv.width = TILE; cv.height = 12;
+  const g = cv.getContext('2d')!;
+  const grd = g.createLinearGradient(0, 0, 0, 12);
+  grd.addColorStop(0, 'rgba(0,0,0,0.42)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, TILE, 12);
+  SHADOW_IMG = cv;
+  return cv;
+}
+/** 脚下椭圆阴影 */
+function drawShadow(g: CanvasRenderingContext2D, x: number, y: number, rx = 9) {
+  g.globalAlpha = 0.32;
+  g.fillStyle = '#000';
+  g.beginPath();
+  g.ellipse(x, y, rx, rx * 0.42, 0, 0, Math.PI * 2);
+  g.fill();
+  g.globalAlpha = 1;
+}
 
 /* ---------------- 场景覆盖层：章节卡 ---------------- */
 class ChapterCard implements Scene {
@@ -42,9 +67,12 @@ class ChapterCard implements Scene {
     const a = clamp(this.t / 0.8, 0, 1);
     g.globalAlpha = a;
     drawText(g, `—— ${this.no} ——`, W / 2 - 80, 170, PAL.suit, 18, true);
+    drawRule(g, W / 2 - 130, 196, 108, '#4a3b1c');
+    drawRule(g, W / 2 + 22, 196, 108, '#4a3b1c');
     drawText(g, this.title, W / 2 - this.title.length * 13, 220, PAL.ui, 28, true);
     if (this.sub) drawText(g, this.sub, W / 2 - this.sub.length * 7, 268, PAL.uiDim, 14);
     g.globalAlpha = 1;
+    drawCRT(g, this.t);
     if (this.t > 1 && Math.floor(this.t * 2) % 2 === 0) {
       drawText(g, '按 Z 继续', W / 2 - 42, 330, PAL.uiDim, 12);
     }
@@ -95,7 +123,13 @@ export class OverworldScene implements Scene {
   entities: OwEntity[] = [];
   chargers: { x: number; y: number }[] = [];
   particles = new Particles();
+  rings = new Rings();
+  ambMotes: { x: number; y: number; vx: number; vy: number; ph: number }[] = [];
   encSteps = 0;
+  encCd = 0;                       // 战后遇敌冷却
+  encounterPending = 0;            // 遭遇预警动画
+  encounterList: string[] | null = null;
+  chargeT = 0;
   shakeT = 0;
   time = 0;
   filterLock = false;
@@ -142,6 +176,19 @@ export class OverworldScene implements Scene {
     G.map = id; G.x = tx; G.y = ty; G.dir = dir;
     this.curMusic = this.map.music;
     this.banner = { text: this.map.name, t: 3 };
+    // 环境悬浮粒子（室内尘埃 / 室外风沙）
+    const mw = this.map.rows[0].length * TILE;
+    const mh = this.map.rows.length * TILE;
+    const indoor = !!this.map.indoor;
+    this.ambMotes = [];
+    for (let i = 0; i < 26; i++) {
+      this.ambMotes.push({
+        x: rng() * mw, y: rng() * mh,
+        vx: indoor ? (rng() - 0.5) * 5 : 7 + rng() * 12,
+        vy: indoor ? (rng() - 0.5) * 4 : (rng() - 0.5) * 8,
+        ph: rng() * 7,
+      });
+    }
     if (!silent) autoSave();
     // onEnter 剧本
     const oe = this.map.onEnter;
@@ -202,9 +249,32 @@ export class OverworldScene implements Scene {
     this.time += dt;
     G.playtime += dt;
     this.particles.update(dt);
+    this.rings.update(dt);
+    if (this.encCd > 0) this.encCd -= dt;
     if (this.banner.t > 0) this.banner.t -= dt;
     if (this.shakeT > 0) this.shakeT -= dt;
     if (this.flash) { this.flash.t += dt; if (this.flash.t > this.flash.dur) this.flash = null; }
+    // 环境粒子
+    for (const m of this.ambMotes) {
+      m.x += (m.vx + Math.sin(this.time * 0.7 + m.ph) * 4) * dt;
+      m.y += m.vy * dt;
+      const mw = this.map.rows[0].length * TILE;
+      const mh = this.map.rows.length * TILE;
+      if (m.x < 0) m.x += mw; if (m.x > mw) m.x -= mw;
+      if (m.y < 0) m.y += mh; if (m.y > mh) m.y -= mh;
+    }
+
+    // 遭遇预警动画（短窗白闪 + 惊叹号，随后进入战斗）
+    if (this.encounterPending > 0) {
+      this.encounterPending -= dt;
+      if (this.encounterPending <= 0) {
+        const list = this.encounterList || ['flickerer'];
+        this.encounterList = null;
+        this.encCd = 7;
+        this.launchBattle(list, { canFlee: true, music: 'battle' }, null);
+      }
+      return;
+    }
 
     // 淡入淡出
     if (this.fade) {
@@ -239,7 +309,7 @@ export class OverworldScene implements Scene {
 
     // 认知过滤
     if (this.filtering) {
-      G.energy = Math.max(0, G.energy - 12 * dt);
+      G.energy = Math.max(0, G.energy - 10 * dt);
       if (G.energy <= 0) {
         this.filterLock = true;
         sfx('warn');
@@ -287,10 +357,20 @@ export class OverworldScene implements Scene {
     // 交互
     if (Input.pressed('confirm')) this.interact();
 
-    // 充电桩
+    // 充电桩（靠近缓充，交互满充）
+    this.chargeT += dt;
     for (const c of this.chargers) {
-      if (dist(c.x, c.y, this.px, this.py - 8) < 56 && G.energy < 100) {
-        G.energy = Math.min(100, G.energy + 22 * dt);
+      if (dist(c.x, c.y, this.px, this.py - 8) < 64 && G.energy < 100) {
+        const before = G.energy;
+        G.energy = Math.min(100, G.energy + 26 * dt);
+        if (this.chargeT > 0.4) {
+          this.chargeT = 0;
+          this.particles.spawn(c.x, c.y - 10, 2, PAL.energy, 26, 2, 0.5, -40);
+        }
+        if (before < 100 && G.energy >= 100) {
+          this.rings.spawn(c.x, c.y - 10, PAL.energy, 40, 0.5);
+          sfx('filterOn');
+        }
       }
     }
 
@@ -305,8 +385,10 @@ export class OverworldScene implements Scene {
 
   /* 每走一步 */
   private onStep() {
+    // 脚步扬尘
+    this.particles.spawn(this.px, this.py - 1, 2, this.map.indoor ? '#5a5f66' : '#6b6353', 16, 2, 0.38, -60);
     const l = this.legendAt(Math.floor(this.px / TILE), Math.floor((this.py - 6) / TILE));
-    if (l?.enc && this.map.enc) {
+    if (l?.enc && this.map.enc && this.encCd <= 0) {
       this.encSteps++;
       if (rng() < this.map.enc.rate) {
         this.encSteps = 0;
@@ -316,12 +398,17 @@ export class OverworldScene implements Scene {
   }
 
   private startEncounter() {
+    if (this.encounterPending > 0) return;
     const pool = POOLS[this.map.enc!.pool] || ['flickerer'];
     const list: string[] = [];
     const n = pool.includes('mtf') || pool.includes('elite') ? (rng() < 0.4 ? 2 : 1) : 1;
     for (let i = 0; i < n; i++) list.push(pool[Math.floor(rng() * pool.length)]);
+    // 遭遇预警：白闪 + 震屏 + 惊叹号，稍候进入战斗
     sfx('encounter');
-    this.launchBattle(list, { canFlee: true, music: 'battle' }, null);
+    this.flash = { t: 0, dur: 0.22, color: '#ffffff' };
+    this.shakeT = 0.3;
+    this.encounterPending = 0.5;
+    this.encounterList = list;
   }
 
   /* ================= 交互 ================= */
@@ -383,17 +470,23 @@ export class OverworldScene implements Scene {
     const pkFlag = `pk_${this.mapId}_${tx}_${ty}`;
     if (token === 'save') {
       G.hp = G.maxhp;
+      G.energy = 100;
       changeSanity(15);
       saveGame();
       autoSave();
       sfx('save');
-      this.particles.spawn(tx * TILE + TILE / 2, ty * TILE + TILE / 2, 14, PAL.cyan, 40, 2, 0.8);
-      this.dialog.open('* 你把坐标与状态写进护具存储器。【生命全满 · 精神+15 · 已记录】', '');
+      const sx = tx * TILE + TILE / 2, sy = ty * TILE + TILE / 2;
+      this.particles.spawn(sx, sy, 16, PAL.cyan, 46, 2, 0.9, -30);
+      this.rings.spawn(sx, sy, PAL.cyan, 52, 0.6);
+      this.rings.spawn(sx, sy, PAL.cyan, 34, 0.45, 6);
+      this.dialog.open('* 你把坐标与状态写进护具存储器。【生命全满 · 能量全满 · 精神+15 · 已记录】', '');
       return;
     }
     if (token === 'charge') {
       G.energy = 100;
       sfx('filterOn');
+      const sx = tx * TILE + TILE / 2, sy = ty * TILE + TILE / 2;
+      this.rings.spawn(sx, sy, PAL.energy, 44, 0.5);
       this.dialog.open('* 生物电储备充满。排斥场功率：100%。', '');
       return;
     }
@@ -401,6 +494,7 @@ export class OverworldScene implements Scene {
       G.hp = G.maxhp;
       changeSanity(10);
       sfx('heal');
+      this.rings.spawn(this.px, this.py - 16, PAL.hp, 40, 0.55);
       this.dialog.open('* 你在床铺上躺了一会儿。没有人守夜，但护具替你睁着眼。【生命全满 · 精神+10】', '');
       return;
     }
@@ -624,12 +718,14 @@ export class OverworldScene implements Scene {
   /* ================= 战斗发射 ================= */
 
   private launchBattle(enemies: string[], opts: BattleOpts, onEnd: ((r: string) => void) | null) {
+    this.encCd = 7;   // 战后遇敌冷却
     const battle = new BattleScene({
       enemies,
       opts,
       ctrl: this.ctrl,
       onEnd: (r) => {
         this.ctrl.pop();
+        this.encCd = 7;
         if (opts.resultFlag) G.flags[opts.resultFlag] = r;
         if (onEnd) onEnd(r);
         this.curMusic = this.map.music;
@@ -875,6 +971,29 @@ export class OverworldScene implements Scene {
       }
     }
 
+    // 墙体投影（下方是地板的实体墙投下软阴影）
+    const shImg = shadowImg();
+    for (let ty = t0y; ty <= t1y; ty++) {
+      for (let tx = t0x; tx <= t1x; tx++) {
+        const l = this.legendAt(tx, ty);
+        if (!l || !l.solid || !l.tile) continue;
+        const td = TILES[l.tile];
+        if (!td || !td.dark) continue;
+        const below = this.legendAt(tx, ty + 1);
+        if (!below || below.solid) continue;
+        g.drawImage(shImg, tx * TILE, (ty + 1) * TILE);
+      }
+    }
+
+    // 环境悬浮粒子（世界空间）
+    const indoor = !!this.map.indoor;
+    for (const m of this.ambMotes) {
+      g.globalAlpha = 0.1 + 0.09 * (1 + Math.sin(this.time * 2 + m.ph)) / 2;
+      g.fillStyle = indoor ? '#c8c0a8' : '#9a8f7a';
+      g.fillRect(Math.round(m.x), Math.round(m.y), 1, 1);
+    }
+    g.globalAlpha = 1;
+
     // 道具层（y 排序收集）
     interface Drawable { y: number; fn: () => void; }
     const draws: Drawable[] = [];
@@ -936,7 +1055,13 @@ export class OverworldScene implements Scene {
       if (n.showIf && !G.flags[n.showIf]) continue;
       const dx = n.x * TILE + TILE / 2, dy = n.y * TILE + TILE;
       const bob = Math.sin(this.time * 2 + n.x) * 1.5;
-      draws.push({ y: dy, fn: () => drawSprite(g, n.sprite, dx, dy + bob) });
+      draws.push({
+        y: dy,
+        fn: () => {
+          drawShadow(g, dx, dy - 2);
+          drawSprite(g, n.sprite, dx, dy + bob);
+        },
+      });
     }
 
     // 实体
@@ -955,23 +1080,31 @@ export class OverworldScene implements Scene {
       draws.push({
         y: dy,
         fn: () => {
+          drawShadow(g, dx, dy - 2);
           drawSprite(g, key, dx, dy);
           if (e.state === 'alert' || e.state === 'chase') {
-            drawText(g, '!', dx - 3, dy - 60, PAL.danger, 16, true);
+            const pop = 1 + Math.max(0, Math.sin(this.time * 10)) * 0.25;
+            g.save();
+            g.translate(dx, dy - 64);
+            g.scale(pop, pop);
+            drawText(g, '!', -3, -8, PAL.danger, 18, true);
+            g.restore();
           }
         },
       });
     }
 
-    // 玩家（护具/平民形态）
+    // 玩家（护具/平民形态，站立时轻微呼吸浮动）
     const pframe = this.moving ? (Math.floor(this.animT) % 2) : 0;
     const prefix = G.flags.suited ? 'wilson' : 'wilsonciv';
     const pkey = `${prefix}_${this.dir}_${pframe}`;
     const alpha = this.filtering ? 0.45 : 1;
+    const idleBob = this.moving ? 0 : Math.sin(this.time * 2.2) * 0.8;
     draws.push({
       y: this.py,
       fn: () => {
-        drawSprite(g, pkey, this.px, this.py, alpha);
+        drawShadow(g, this.px, this.py - 2, this.filtering ? 5 : 9);
+        drawSprite(g, pkey, this.px, this.py + idleBob, alpha);
         if (this.filtering) {
           g.globalAlpha = 0.25;
           g.strokeStyle = PAL.soulDash;
@@ -979,6 +1112,8 @@ export class OverworldScene implements Scene {
           g.beginPath();
           g.arc(this.px, this.py - 20, 20 + Math.sin(this.time * 6) * 2, 0, Math.PI * 2);
           g.stroke();
+          // 过滤粒子
+          if (rng() < 0.3) this.particles.spawn(this.px + (rng() - 0.5) * 20, this.py - 20 + (rng() - 0.5) * 26, 1, PAL.soulDash, 10, 1, 0.5);
           g.globalAlpha = 1;
         }
       },
@@ -1019,6 +1154,7 @@ export class OverworldScene implements Scene {
       g.globalAlpha = 1;
     }
 
+    this.rings.draw(g);
     this.particles.draw(g);
     g.restore();
 
@@ -1055,12 +1191,24 @@ export class OverworldScene implements Scene {
       }
     }
 
-    // 位置横幅
+    // 位置横幅（面板化）
     if (this.banner.t > 0) {
       const a = clamp(this.banner.t, 0, 1);
       g.globalAlpha = a;
-      drawText(g, this.banner.text, 24, 20, PAL.cyan, 15, true);
+      const bw = Math.max(150, this.banner.text.length * 15 + 34);
+      drawPanel(g, 18, 14, bw, 26, { alpha: 0.6 * a, border: PAL.cyan, accent: 'none' });
+      drawText(g, this.banner.text, 32, 20, PAL.cyan, 14, true);
       g.globalAlpha = 1;
+    }
+
+    // 遭遇预警惊叹号
+    if (this.encounterPending > 0) {
+      const pop = 1 + Math.sin(this.time * 24) * 0.15;
+      g.save();
+      g.translate(this.px - this.camX, this.py - this.camY - 58);
+      g.scale(pop, pop);
+      drawText(g, '!!', -8, -10, PAL.danger, 22, true);
+      g.restore();
     }
 
     // HUD
@@ -1094,30 +1242,50 @@ export class OverworldScene implements Scene {
       g.fillRect(0, 0, W, H);
       g.globalAlpha = 1;
     }
+    // CRT 滤镜
+    drawCRT(g, this.time);
   }
 
   private drawHud(g: CanvasRenderingContext2D) {
-    const x = 12, y = H - 26;
+    const y = H - 32;
+    const panelW = G.flags.suited ? 330 : 250;
+    drawPanel(g, 10, y, panelW, 24, { alpha: 0.6, border: '#232a33', accent: 'none' });
     const bar = (bx: number, by: number, w: number, v: number, max: number, color: string) => {
-      g.fillStyle = 'rgba(0,0,0,0.55)';
-      g.fillRect(bx - 1, by - 1, w + 2, 6);
       g.fillStyle = '#20262c';
-      g.fillRect(bx, by, w, 4);
+      g.fillRect(bx, by, w, 5);
       g.fillStyle = color;
-      g.fillRect(bx, by, w * clamp(v / max, 0, 1), 4);
+      g.fillRect(bx, by, w * clamp(v / max, 0, 1), 5);
+      // 端点亮点
+      const fw = w * clamp(v / max, 0, 1);
+      if (fw > 1) { g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(bx + fw - 1, by, 1, 5); }
     };
-    drawText(g, 'HP', x, y, PAL.ui, 10);
-    bar(x + 18, y + 2, 60, G.hp, G.maxhp, PAL.hp);
-    let ex = x + 88;
-    if (G.flags.suited) {
-      drawText(g, '能', ex, y, PAL.ui, 10);
-      bar(ex + 14, y + 2, 50, G.energy, 100, PAL.energy);
-      ex += 74;
+    let x = 20;
+    drawText(g, 'HP', x, y + 6, PAL.hp, 10, true);
+    bar(x + 18, y + 7, 56, G.hp, G.maxhp, PAL.hp);
+    if (G.hp <= G.maxhp * 0.3 && Math.floor(this.time * 3) % 2 === 0) {
+      drawText(g, '!', x + 18 + 60, y + 5, PAL.danger, 11, true);
     }
-    drawText(g, '神', ex, y, PAL.ui, 10);
-    bar(ex + 14, y + 2, 50, G.sanity, 100, PAL.sanity);
-    // 档案计数
-    drawText(g, `档案 ${G.docs.length}/${DOC_COUNT}`, W - 100, y, PAL.uiDim, 11);
+    x += 86;
+    if (G.flags.suited) {
+      drawText(g, '能', x, y + 6, PAL.energy, 10, true);
+      bar(x + 14, y + 7, 50, G.energy, 100, PAL.energy);
+      if (this.filterLock) {
+        drawText(g, '锁定', x + 14 + 54, y + 5, PAL.danger, 9, true);
+      } else if (G.energy < 15) {
+        drawText(g, '低', x + 14 + 54, y + 5, PAL.warn, 9, true);
+      }
+      x += 80;
+    }
+    drawText(g, '神', x, y + 6, PAL.sanity, 10, true);
+    bar(x + 14, y + 7, 50, G.sanity, 100, PAL.sanity);
+    if (G.sanity < 35) {
+      drawText(g, '·幻', x + 14 + 54, y + 5, PAL.sanity, 9, true);
+    }
+    // 档案计数（右侧）
+    const anyNew = G.docs.some((d) => G.flags['newdoc_' + d]);
+    const docTxt = `◈ 档案 ${G.docs.length}/${DOC_COUNT}`;
+    drawPanel(g, W - 132, y, 122, 24, { alpha: 0.6, border: '#232a33', accent: 'none' });
+    drawText(g, docTxt, W - 122, y + 6, anyNew ? PAL.yellow : PAL.cyan, 11, true);
   }
 }
 

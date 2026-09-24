@@ -8,7 +8,7 @@
 
 import {
   Scene, EngineCtrl, Input, PAL, W, H, drawText, clamp, dist, rng,
-  DialogBox, ChoiceBox, Particles, Timer,
+  DialogBox, ChoiceBox, Particles, Timer, drawPanel, drawRule, drawCRT,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { TILES, drawTile } from './tiles';
@@ -70,6 +70,7 @@ class InterludeCard implements Scene {
     drawText(g, '── 插 叙 ──', W / 2 - 46, 56, PAL.suit, 15, true);
     drawText(g, this.title, W / 2 - this.title.length * 11, 96, PAL.ui, 22, true);
     drawText(g, this.sub, W / 2 - this.sub.length * 6, 132, PAL.uiDim, 12);
+    drawRule(g, 120, 158, W - 240, '#4a3b1c');
 
     const line = this.lines[this.idx];
     if (line) {
@@ -85,6 +86,7 @@ class InterludeCard implements Scene {
       drawText(g, '▼ Z', W - 52, H - 36, PAL.uiDim, 12);
     }
     drawText(g, `${this.idx + 1} / ${this.lines.length}`, 20, H - 30, '#2e353d', 10);
+    drawCRT(g, this.t);
   }
 }
 
@@ -275,6 +277,8 @@ class MariaScene implements Scene {
 
     this.dialog.draw(g);
     this.choice.draw(g);
+  
+    drawCRT(g, this.t);
   }
 }
 
@@ -453,6 +457,8 @@ class RampageScene implements Scene {
       g.strokeRect(60.5, H - 67.5, W - 121, 33);
       drawText(g, this.bar, W / 2 - this.bar.length * 7, H - 58, '#9fd08a', 14);
     }
+  
+    drawCRT(g, this.t);
   }
 }
 
@@ -620,6 +626,8 @@ class CommanderScene implements Scene {
 
     this.dialog.draw(g);
     this.choice.draw(g);
+  
+    drawCRT(g, this.t);
   }
 }
 

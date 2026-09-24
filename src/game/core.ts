@@ -302,8 +302,8 @@ export function writeMeta(m: Meta) {
 
 /* ---------------- 设置 ---------------- */
 
-export interface Settings { music: number; sfx: number; textSpeed: number; }
-export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1 };
+export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; }
+export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true };
 export function loadCfg() {
   try {
     const raw = localStorage.getItem('scp5000_ut_cfg');
@@ -312,6 +312,102 @@ export function loadCfg() {
 }
 export function saveCfg() {
   try { localStorage.setItem('scp5000_ut_cfg', JSON.stringify(CFG)); } catch { /* ignore */ }
+}
+
+/* ---------------- UI 绘制工具 ---------------- */
+
+/** 通用面板：暗色半透明底 + 双层描边 + 角标 */
+export function drawPanel(
+  g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
+  opts: { alpha?: number; border?: string; accent?: string; fill?: string } = {},
+) {
+  const alpha = opts.alpha ?? 0.92;
+  const border = opts.border || PAL.ui;
+  g.globalAlpha = alpha;
+  g.fillStyle = opts.fill || 'rgba(6,9,13,1)';
+  g.fillRect(x, y, w, h);
+  g.globalAlpha = 1;
+  // 外描边
+  g.strokeStyle = border;
+  g.lineWidth = 2;
+  g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+  // 内描边（微弱）
+  g.strokeStyle = 'rgba(255,255,255,0.07)';
+  g.lineWidth = 1;
+  g.strokeRect(x + 4.5, y + 4.5, w - 9, h - 9);
+  // 四角强调
+  if (opts.accent !== 'none') {
+    const c = opts.accent || border;
+    g.strokeStyle = c;
+    g.lineWidth = 2;
+    const L = 7;
+    const cs: [number, number, number, number][] = [
+      [x + 1, y + 1, 1, 1], [x + w - 1, y + 1, -1, 1],
+      [x + 1, y + h - 1, 1, -1], [x + w - 1, y + h - 1, -1, -1],
+    ];
+    for (const [cx, cy, sx, sy] of cs) {
+      g.beginPath();
+      g.moveTo(cx, cy + sy * L); g.lineTo(cx, cy); g.lineTo(cx + sx * L, cy);
+      g.stroke();
+    }
+  }
+}
+
+/** CRT 扫描线 + 暗角（默认开启，可在系统菜单关闭） */
+export function drawCRT(g: CanvasRenderingContext2D, t: number) {
+  if (!CFG.crt) return;
+  // 扫描线
+  g.globalAlpha = 0.045;
+  g.fillStyle = '#000';
+  for (let y = 0; y < H; y += 3) g.fillRect(0, y, W, 1);
+  // 滚动亮带
+  g.globalAlpha = 0.025;
+  g.fillStyle = '#fff';
+  const band = (t * 26) % (H + 120) - 60;
+  g.fillRect(0, band, W, 34);
+  // 暗角
+  g.globalAlpha = 1;
+  const grd = g.createRadialGradient(W / 2, H / 2, H * 0.52, W / 2, H / 2, H * 0.92);
+  grd.addColorStop(0, 'rgba(0,0,0,0)');
+  grd.addColorStop(1, 'rgba(0,0,0,0.38)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, W, H);
+}
+
+/** 花式分隔线 */
+export function drawRule(g: CanvasRenderingContext2D, x: number, y: number, w: number, color = '#2a3038') {
+  g.strokeStyle = color;
+  g.lineWidth = 1;
+  g.beginPath(); g.moveTo(x, y + 0.5); g.lineTo(x + w, y + 0.5); g.stroke();
+  g.fillStyle = color;
+  g.fillRect(x, y - 1, 3, 3);
+  g.fillRect(x + w - 3, y - 1, 3, 3);
+}
+
+/** 圆环特效（存档/充能/饶恕） */
+export class Rings {
+  list: { x: number; y: number; t: number; dur: number; color: string; r0: number; r1: number; lw: number }[] = [];
+  spawn(x: number, y: number, color: string, r1 = 46, dur = 0.55, r0 = 4, lw = 3) {
+    this.list.push({ x, y, t: 0, dur, color, r0, r1, lw });
+  }
+  update(dt: number) {
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      this.list[i].t += dt;
+      if (this.list[i].t >= this.list[i].dur) this.list.splice(i, 1);
+    }
+  }
+  draw(g: CanvasRenderingContext2D) {
+    for (const r of this.list) {
+      const p = r.t / r.dur;
+      g.globalAlpha = (1 - p) * 0.85;
+      g.strokeStyle = r.color;
+      g.lineWidth = r.lw * (1 - p * 0.6);
+      g.beginPath();
+      g.arc(r.x, r.y, r.r0 + (r.r1 - r.r0) * p, 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
 }
 
 /* ---------------- 场景系统接口（engine 实现，避免循环依赖） ---------------- */
@@ -352,13 +448,15 @@ export class DialogBox {
   who = '';
   private blipT = 0;
   private cb: (() => void) | null = null;
+  animT = 0;
 
   open(text: string | string[], who: string, cb?: () => void) {
     const arr = Array.isArray(text) ? text : [text];
-    this.pages = arr.map((t) => wrapText(t, 560, 15));
+    this.pages = arr.map((t) => wrapText(t, 538, 15));
     this.pageIdx = 0; this.chars = 0; this.charT = 0;
     this.active = true;
     this.who = who; this.cb = cb || null;
+    this.animT = 0;
   }
 
   get finishedPage() {
@@ -367,6 +465,7 @@ export class DialogBox {
 
   update(dt: number) {
     if (!this.active) return;
+    this.animT = Math.min(0.18, this.animT + dt);
     const page = this.pages[this.pageIdx];
     const total = page.join('').length;
     if (this.chars < total) {
@@ -390,17 +489,24 @@ export class DialogBox {
 
   draw(g: CanvasRenderingContext2D) {
     if (!this.active) return;
-    const bx = 32, by = 340, bw = 576, bh = 112;
-    g.fillStyle = 'rgba(5,7,10,0.92)';
-    g.fillRect(bx, by, bw, bh);
-    g.strokeStyle = PAL.ui;
-    g.lineWidth = 2;
-    g.strokeRect(bx + 3, by + 3, bw - 6, bh - 6);
+    const ease = this.animT / 0.18;
+    const slide = (1 - ease) * 14;
+    const bx = 32, by = 340 + slide, bw = 576, bh = 112;
+    drawPanel(g, bx, by, bw, bh, { alpha: 0.92 * ease, border: this.who ? this.whoColor() : PAL.ui });
+    g.globalAlpha = Math.min(1, ease + 0.15);
 
     let ty = by + 14;
     if (this.who) {
-      drawText(g, '【' + this.who + '】', bx + 18, ty, this.whoColor(), 15, true);
-      ty += 22;
+      // 名牌小章
+      const nameCol = this.whoColor();
+      const nw = this.who.length * 15 + 36;
+      g.fillStyle = 'rgba(0,0,0,0.5)';
+      g.fillRect(bx + 14, ty - 3, nw, 20);
+      g.strokeStyle = nameCol;
+      g.lineWidth = 1;
+      g.strokeRect(bx + 14.5, ty - 2.5, nw - 1, 19);
+      drawText(g, '【' + this.who + '】', bx + 24, ty, nameCol, 14, true);
+      ty += 26;
     }
     const page = this.pages[this.pageIdx];
     let shown = this.chars;
@@ -415,6 +521,7 @@ export class DialogBox {
       const blink = Math.floor(Date.now() / 400) % 2 === 0;
       if (blink) drawText(g, '▼', bx + bw - 28, by + bh - 24, PAL.uiDim, 12);
     }
+    g.globalAlpha = 1;
   }
 
   private whoColor() {
@@ -472,11 +579,9 @@ export class ChoiceBox {
     const rowH = this.opts.some((o) => o.sub) ? 44 : 30;
     const bh = 56 + this.opts.length * rowH;
     const bx = (W - bw) / 2, by = (H - bh) / 2 - 20;
-    g.fillStyle = 'rgba(5,7,10,0.95)';
-    g.fillRect(bx, by, bw, bh);
-    g.strokeStyle = PAL.ui; g.lineWidth = 2;
-    g.strokeRect(bx + 3, by + 3, bw - 6, bh - 6);
+    drawPanel(g, bx, by, bw, bh, { alpha: 0.95, border: PAL.ui, accent: PAL.suit });
     drawText(g, this.title, bx + 20, by + 14, PAL.suit, 16, true);
+    drawRule(g, bx + 18, by + 38, bw - 36);
 
     let ty = by + 46;
     this.opts.forEach((o, i) => {
@@ -506,8 +611,10 @@ export interface Particle { x: number; y: number; vx: number; vy: number; life: 
 
 export class Particles {
   list: Particle[] = [];
+  max = 600;
   spawn(x: number, y: number, n: number, color: string, spd = 60, size = 3, life = 0.7, gravity = 0) {
     for (let i = 0; i < n; i++) {
+      if (this.list.length >= this.max) break;
       const a = rng() * Math.PI * 2, v = spd * (0.3 + rng() * 0.7);
       this.list.push({
         x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - (gravity > 0 ? 30 : 0),

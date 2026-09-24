@@ -1,0 +1,992 @@
+     1→/* ============================================================
+     2→ * SCP-5000：绝对排斥 —— 战斗场景（传说之下式）
+     3→ * 阶段：选单(战斗/行动/物品/仁慈) → 攻击条/行动/物品 → 敌方回合弹幕
+     4→ * ============================================================ */
+     5→
+     6→import {
+     7→  Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText,
+     8→  clamp, sfxDeny, sfxMenu, Particles, rng, changeSanity,
+     9→} from './core';
+    10→import { SPR, drawSprite } from './sprites';
+    11→import { sfx, playMusic, stopMusic } from './audio';
+    12→import { ENEMIES, Bullet, BF, BFBox, Pattern, BattleEnemy, pickFlavor } from './enemies';
+    13→import { ITEMS, applyItem, BattleOpts } from './story';
+    14→
+    15→export type BattleResult = 'kill' | 'spare' | 'flee' | 'survive';
+    16→
+    17→export interface BattleConfig {
+    18→  enemies: string[];
+    19→  opts?: BattleOpts;
+    20→  onEnd: (r: BattleResult) => void;
+    21→  onDeath: () => void;
+    22→  ctrl: EngineCtrl;
+    23→}
+    24→
+    25→/* 打字机 */
+    26→class Typer {
+    27→  full = '';
+    28→  shown = 0;
+    29→  t = 0;
+    30→  done = true;
+    31→  set(text: string) { this.full = text; this.shown = 0; this.t = 0; this.done = !text; }
+    32→  update(dt: number) {
+    33→    if (this.done) return;
+    34→    this.t += dt * 46 * CFG.textSpeed;
+    35→    while (this.t >= 1 && this.shown < this.full.length) { this.t -= 1; this.shown++; if (this.shown % 3 === 0) sfx('blip'); }
+    36→    if (this.shown >= this.full.length) this.done = true;
+    37→  }
+    38→  skip() { this.shown = this.full.length; this.done = true; }
+    39→  get text() { return this.full.slice(0, this.shown); }
+    40→}
+    41→
+    42→export class BattleScene implements Scene {
+    43→  enemies: BattleEnemy[] = [];
+    44→  phase = 'intro';
+    45→  pt = 0;                 // 阶段计时
+    46→  btnSel = 0;             // 0战斗 1行动 2物品 3仁慈
+    47→  listSel = 0;
+    48→  target = 0;
+    49→  box: BFBox = { x: W / 2 - 140, y: 300 - 75, w: 280, h: 150, tw: 280, th: 150 };
+    50→  soul = { x: W / 2, y: 300 };
+    51→  soulInv = 0;
+    52→  dashT = 0; dashDx = 0; dashDy = 0; dashCd = 0;
+    53→  bullets: Bullet[] = [];
+    54→  pattern: Pattern | null = null;
+    55→  patternEnemy: BattleEnemy | null = null;
+    56→  bf: BF;
+    57→  typer = new Typer();
+    58→  flavor = new Typer();
+    59→  particles = new Particles();
+    60→  dmgNums: { x: number; y: number; v: number; t: number; miss?: boolean }[] = [];
+    61→  turn = 0;
+    62→  result: BattleResult | null = null;
+    63→  bubble: { text: string; t: number } | null = null;
+    64→  shake = 0;
+    65→  lowHpT = 0;
+    66→  anyKilled = false;
+    67→  curAttack = 0;          // 攻击条位置
+    68→  attackHit = false;
+    69→  sanityEchoT = 0;
+    70→
+    71→  constructor(public cfg: BattleConfig) {
+    72→    const opts = cfg.opts || {};
+    73→    for (const id of cfg.enemies) {
+    74→      const def = ENEMIES[id];
+    75→      if (!def) continue;
+    76→      this.enemies.push({
+    77→        id, def, hp: def.hp, maxhp: def.hp, pacified: 0, turn: 0, mood: 0,
+    78→        flash: 0, shake: 0, dead: false, spared: false, hpbarT: 0,
+    79→      });
+    80→    }
+    81→    this.bf = {
+    82→      box: this.box, soul: this.soul, t: 0, dt: 0, state: {},
+    83→      spawn: (b) => this.spawnBullet(b),
+    84→      staticFx: 0, flash: 0,
+    85→    };
+    86→    if (opts.music) playMusic(opts.music);
+    87→    else playMusic('battle');
+    88→    this.typer.set(opts.introText || this.enemies.map((e) => e.def.name).join(' 和 ') + ' 出现了！');
+    89→    this.flavor.set(pickFlavor(this.enemies[0]?.def.flavor || ['……']));
+    90→  }
+    91→
+    92→  /* ---------------- 生命周期 ---------------- */
+    93→
+    94→  update(dt: number) {
+    95→    this.pt += dt;
+    96→    this.shake = Math.max(0, this.shake - dt);
+    97→    this.particles.update(dt);
+    98→    for (const e of this.enemies) {
+    99→      e.flash = Math.max(0, e.flash - dt);
+   100→      e.shake = Math.max(0, e.shake - dt);
+   101→      e.hpbarT = Math.max(0, e.hpbarT - dt);
+   102→    }
+   103→    for (const d of this.dmgNums) d.t += dt;
+   104→    this.dmgNums = this.dmgNums.filter((d) => d.t < 1.1);
+   105→    if (this.bubble) { this.bubble.t -= dt; if (this.bubble.t <= 0) this.bubble = null; }
+   106→    this.bf.staticFx = Math.max(0, this.bf.staticFx - dt * 0.8);
+   107→    this.bf.flash = Math.max(0, this.bf.flash - dt);
+   108→
+   109→    switch (this.phase) {
+   110→      case 'intro': this.upIntro(dt); break;
+   111→      case 'menu': this.upMenu(dt); break;
+   112→      case 'target': this.upTarget(dt); break;
+   113→      case 'acts': this.upList(dt, 'acts'); break;
+   114→      case 'items': this.upList(dt, 'items'); break;
+   115→      case 'mercy': this.upList(dt, 'mercy'); break;
+   116→      case 'attackbar': this.upAttackBar(dt); break;
+   117→      case 'attackAnim': this.upAttackAnim(dt); break;
+   118→      case 'text': this.upText(dt); break;
+   119→      case 'enemyTurn': this.upEnemyTurn(dt); break;
+   120→      case 'result': this.upResult(dt); break;
+   121→      case 'dead': this.upDead(dt); break;
+   122→    }
+   123→    this.updateBoxTween(dt);
+   124→    // 低血量心跳
+   125→    if (G.hp > 0 && G.hp <= G.maxhp * 0.3) {
+   126→      this.lowHpT += dt;
+   127→      if (this.lowHpT > 1.2) { this.lowHpT = 0; sfx('lowhp'); }
+   128→    }
+   129→  }
+   130→
+   131→  /* ---------------- 阶段逻辑 ---------------- */
+   132→
+   133→  private upIntro(_dt: number) {
+   134→    this.typer.update(_dt);
+   135→    if (Input.pressed('confirm')) {
+   136→      if (!this.typer.done) this.typer.skip();
+   137→      else this.toMenu();
+   138→    }
+   139→  }
+   140→
+   141→  private toMenu() {
+   142→    this.phase = 'menu';
+   143→    this.btnSel = 0;
+   144→    this.flavor.set(pickFlavor(this.liveEnemies()[0]?.def.flavor || ['……']));
+   145→    this.box.tw = 280; this.box.th = 150;
+   146→  }
+   147→
+   148→  private upMenu(dt: number) {
+   149→    this.flavor.update(dt);
+   150→    if (Input.pressed('left')) { this.btnSel = (this.btnSel + 3) % 4; sfxMenu(); }
+   151→    if (Input.pressed('right')) { this.btnSel = (this.btnSel + 1) % 4; sfxMenu(); }
+   152→    if (Input.pressed('confirm')) {
+   153→      sfx('confirm');
+   154→      if (this.btnSel === 0) { // 战斗
+   155→        if (this.cfg.opts?.noKill || this.enemies.every((e) => e.def.noKill)) {
+   156→          this.typer.set('你的武器对它们没有意义——它们没有实体。');
+   157→          this.phase = 'text'; this.afterText = 'enemy';
+   158→          return;
+   159→        }
+   160→        if (this.liveEnemies().length > 1) { this.phase = 'target'; this.target = 0; this.mode = 'fight'; }
+   161→        else { this.target = this.liveEnemies()[0] ? this.enemies.indexOf(this.liveEnemies()[0]) : 0; this.startAttack(); }
+   162→      } else if (this.btnSel === 1) { // 行动
+   163→        this.mode = 'act';
+   164→        if (this.liveEnemies().length > 1) { this.phase = 'target'; this.target = 0; }
+   165→        else { this.phase = 'acts'; this.listSel = 0; }
+   166→      } else if (this.btnSel === 2) { // 物品
+   167→        if (G.items.length === 0) { sfxDeny(); return; }
+   168→        this.phase = 'items'; this.listSel = 0;
+   169→      } else { // 仁慈
+   170→        this.phase = 'mercy'; this.listSel = 0;
+   171→      }
+   172→    }
+   173→  }
+   174→
+   175→  mode: 'fight' | 'act' = 'fight';
+   176→  afterText: 'enemy' | 'menu' = 'enemy';
+   177→
+   178→  private upTarget(dt: number) {
+   179→    void dt;
+   180→    const live = this.liveEnemies();
+   181→    if (Input.pressed('left') || Input.pressed('up')) {
+   182→      do { this.target = (this.target + this.enemies.length - 1) % this.enemies.length; }
+   183→      while (this.enemies[this.target].dead || this.enemies[this.target].spared);
+   184→      sfxMenu();
+   185→    }
+   186→    if (Input.pressed('right') || Input.pressed('down')) {
+   187→      do { this.target = (this.target + 1) % this.enemies.length; }
+   188→      while (this.enemies[this.target].dead || this.enemies[this.target].spared);
+   189→      sfxMenu();
+   190→    }
+   191→    if (Input.pressed('cancel')) { this.phase = 'menu'; return; }
+   192→    if (Input.pressed('confirm')) {
+   193→      sfx('confirm');
+   194→      if (this.mode === 'fight') this.startAttack();
+   195→      else { this.phase = 'acts'; this.listSel = 0; }
+   196→    }
+   197→    void live;
+   198→  }
+   199→
+   200→  private upList(dt: number, which: 'acts' | 'items' | 'mercy') {
+   201→    void dt;
+   202→    const len = this.listLen(which);
+   203→    if (Input.pressed('up')) { this.listSel = (this.listSel + len - 1) % len; sfxMenu(); }
+   204→    if (Input.pressed('down')) { this.listSel = (this.listSel + 1) % len; sfxMenu(); }
+   205→    if (Input.pressed('cancel')) { this.phase = 'menu'; return; }
+   206→    if (Input.pressed('confirm')) {
+   207→      sfx('confirm');
+   208→      if (which === 'acts') {
+   209→        const e = this.enemies[this.target] || this.liveEnemies()[0];
+   210→        const act = e.def.acts[this.listSel];
+   211→        const res = act.run(e);
+   212→        this.typer.set(res || '……');
+   213→        this.phase = 'text'; this.afterText = 'enemy';
+   214→        if (e.pacified >= e.def.spareAt) {
+   215→          // 已可饶恕提示
+   216→        }
+   217→      } else if (which === 'items') {
+   218→        const slot = G.items[this.listSel];
+   219→        if (!slot) { sfxDeny(); return; }
+   220→        const msg = applyItem(slot.id);
+   221→        slot.n--;
+   222→        if (slot.n <= 0) G.items.splice(G.items.indexOf(slot), 1);
+   223→        sfx('heal');
+   224→        this.typer.set(msg || '你用掉了它。');
+   225→        this.phase = 'text'; this.afterText = 'enemy';
+   226→      } else {
+   227→        // 仁慈
+   228→        if (this.listSel === 0) {
+   229→          const e = this.liveEnemies()[0];
+   230→          if (!e) return;
+   231→          if (e.pacified >= e.def.spareAt) {
+   232→            this.spareEnemy(e);
+   233→          } else {
+   234→            this.typer.set(`${e.def.name} 还不想被饶恕。`);
+   235→            this.phase = 'text'; this.afterText = 'enemy';
+   236→          }
+   237→        } else {
+   238→          this.tryFlee();
+   239→        }
+   240→      }
+   241→    }
+   242→  }
+   243→
+   244→  private listLen(which: 'acts' | 'items' | 'mercy') {
+   245→    if (which === 'acts') return (this.enemies[this.target] || this.liveEnemies()[0])?.def.acts.length || 1;
+   246→    if (which === 'items') return Math.max(1, G.items.length);
+   247→    return this.cfg.opts?.canFlee === false ? 1 : 2;
+   248→  }
+   249→
+   250→  private tryFlee() {
+   251→    if (this.cfg.opts?.canFlee === false) {
+   252→      this.typer.set('逃不掉。这一次不行。');
+   253→      this.phase = 'text'; this.afterText = 'enemy';
+   254→      return;
+   255→    }
+   256→    if (rng() < 0.55) {
+   257→      sfx('flee');
+   258→      this.result = 'flee';
+   259→      this.typer.set('你从战斗中脱身了。没有人追上来。');
+   260→      this.phase = 'result';
+   261→    } else {
+   262→      this.typer.set('你没能逃开。');
+   263→      this.phase = 'text'; this.afterText = 'enemy';
+   264→    }
+   265→  }
+   266→
+   267→  /* ---------------- 攻击条 ---------------- */
+   268→
+   269→  private startAttack() {
+   270→    this.phase = 'attackbar';
+   271→    this.curAttack = 0;
+   272→    this.attackHit = false;
+   273→    this.box.tw = 300; this.box.th = 140;
+   274→  }
+   275→
+   276→  private upAttackBar(dt: number) {
+   277→    const speed = 560;
+   278→    this.curAttack += speed * dt;
+   279→    if (Input.pressed('confirm') && !this.attackHit) {
+   280→      this.attackHit = true;
+   281→      sfx('slash');
+   282→      const center = this.box.w / 2;
+   283→      const acc = clamp(1 - Math.abs(this.curAttack - center) / (this.box.w / 2), 0, 1);
+   284→      const e = this.enemies[this.target];
+   285→      const raw = Math.round(G.atk * (0.45 + 0.75 * acc)) + (acc > 0.94 ? 3 : 0);
+   286→      const dmg = Math.max(1, raw - (e?.def.def || 0));
+   287→      if (e && !e.dead && !e.spared) {
+   288→        e.hp = Math.max(0, e.hp - dmg);
+   289→        e.flash = 0.5; e.shake = 0.4; e.hpbarT = 1.2;
+   290→        this.dmgNums.push({ x: this.enemyX(this.enemies.indexOf(e)), y: this.enemyY(e) - 60, v: dmg, t: 0 });
+   291→        this.shake = 0.25;
+   292→        sfx('hit');
+   293→        if (e.hp <= 0) this.killEnemy(e);
+   294→      }
+   295→      this.phase = 'attackAnim'; this.pt = 0;
+   296→      return;
+   297→    }
+   298→    if (this.curAttack > this.box.w + 20) {
+   299→      // 挥空
+   300→      this.typer.set('挥空了。');
+   301→      this.phase = 'text'; this.afterText = 'enemy';
+   302→    }
+   303→  }
+   304→
+   305→  private upAttackAnim(_dt: number) {
+   306→    if (this.pt > 0.9) {
+   307→      if (this.checkAllDone()) return;
+   308→      this.startEnemyTurn();
+   309→    }
+   310→  }
+   311→
+   312→  /* ---------------- 敌方回合 ---------------- */
+   313→
+   314→  private startEnemyTurn() {
+   315→    this.phase = 'enemyTurn';
+   316→    this.pt = 0;
+   317→    this.turn++;
+   318→    const live = this.liveEnemies();
+   319→    if (live.length === 0) { this.finishBattle(); return; }
+   320→    // 存活判定战（细长人影/终影）
+   321→    const st = this.cfg.opts?.surviveTurns;
+   322→    if (st && this.turn > st) {
+   323→      this.result = 'survive';
+   324→      this.finishBattle();
+   325→      return;
+   326→    }
+   327→    const e = live[Math.floor(rng() * live.length)];
+   328→    this.patternEnemy = e;
+   329→    const pats = e.def.patterns;
+   330→    this.pattern = pats[(this.turn + this.enemies.indexOf(e)) % pats.length];
+   331→    this.bf.state = {};
+   332→    this.bf.t = 0;
+   333→    this.bf.staticFx = 0;
+   334→    // 泡泡对白
+   335→    this.bubble = { text: pickFlavor(e.def.talk), t: 1.35 };
+   336→    // 弹幕箱尺寸
+   337→    this.box.tw = this.pattern.boxW || 280;
+   338→    this.box.th = this.pattern.boxH || 150;
+   339→    // 灵魂置于箱中
+   340→    this.soul.x = this.box.x + this.box.w / 2;
+   341→    this.soul.y = this.box.y + this.box.h / 2;
+   342→    this.soulInv = 0.4;
+   343→    if (this.pattern.init) this.pattern.init(this.bf);
+   344→  }
+   345→
+   346→  private upEnemyTurn(dt: number) {
+   347→    // 泡泡阶段
+   348→    if (this.bubble) return;
+   349→    if (!this.pattern) { this.toMenu(); return; }
+   350→
+   351→    this.bf.dt = dt;
+   352→    this.bf.t += dt;
+   353→    this.pattern.update(this.bf);
+   354→
+   355→    // 灵魂移动
+   356→    this.updateSoul(dt);
+   357→
+   358→    // 低精神：回响弹
+   359→    if (G.sanity < 22) {
+   360→      this.sanityEchoT += dt;
+   361→      if (this.sanityEchoT > 2.8) {
+   362→        this.sanityEchoT = 0;
+   363→        const from = { x: this.box.x + (rng() < 0.5 ? -6 : this.box.w + 6), y: this.box.y + rng() * this.box.h };
+   364→        const a = Math.atan2(this.soul.y - from.y, this.soul.x - from.x);
+   365→        this.spawnBullet({ x: from.x, y: from.y, vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, r: 5, dmg: 1, color: '#e8e6dd', type: 'circle' });
+   366→      }
+   367→    }
+   368→
+   369→    // 弹幕更新
+   370→    this.updateBullets(dt);
+   371→
+   372→    // 结束
+   373→    if (this.bf.t >= this.pattern.dur) {
+   374→      this.bullets = [];
+   375→      this.pattern = null;
+   376→      const st = this.cfg.opts?.surviveTurns;
+   377→      if (st && this.turn >= st) {
+   378→        this.result = 'survive';
+   379→        this.finishBattle();
+   380→        return;
+   381→      }
+   382→      this.toMenu();
+   383→    }
+   384→  }
+   385→
+   386→  private updateSoul(dt: number) {
+   387→    this.soulInv = Math.max(0, this.soulInv - dt);
+   388→    this.dashCd = Math.max(0, this.dashCd - dt);
+   389→    if (this.dashT > 0) {
+   390→      this.dashT -= dt;
+   391→      this.soul.x += this.dashDx * dt;
+   392→      this.soul.y += this.dashDy * dt;
+   393→    } else {
+   394→      let dx = 0, dy = 0;
+   395→      if (Input.held.has('left')) dx -= 1;
+   396→      if (Input.held.has('right')) dx += 1;
+   397→      if (Input.held.has('up')) dy -= 1;
+   398→      if (Input.held.has('down')) dy += 1;
+   399→      if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
+   400→      const spd = 150;
+   401→      this.soul.x += dx * spd * dt;
+   402→      this.soul.y += dy * spd * dt;
+   403→      // 冲刺
+   404→      if (Input.pressed('filter') && this.dashCd <= 0 && G.energy >= 6) {
+   405→        G.energy -= 6;
+   406→        this.dashCd = 1.1;
+   407→        this.dashT = 0.16;
+   408→        this.soulInv = Math.max(this.soulInv, 0.32);
+   409→        let ddx = dx, ddy = dy;
+   410→        if (!ddx && !ddy) { ddy = -1; }
+   411→        this.dashDx = ddx * 560; this.dashDy = ddy * 560;
+   412→        sfx('dash');
+   413→        this.particles.spawn(this.soul.x, this.soul.y, 6, PAL.soulDash, 40, 2, 0.3);
+   414→      } else if (Input.pressed('filter') && G.energy < 6) {
+   415→        sfxDeny();
+   416→      }
+   417→    }
+   418→    this.soul.x = clamp(this.soul.x, this.box.x + 8, this.box.x + this.box.w - 8);
+   419→    this.soul.y = clamp(this.soul.y, this.box.y + 8, this.box.y + this.box.h - 8);
+   420→  }
+   421→
+   422→  /* ---------------- 弹幕 ---------------- */
+   423→
+   424→  private spawnBullet(b: Partial<Bullet>): Bullet {
+   425→    const bu: Bullet = {
+   426→      x: 0, y: 0, vx: 0, vy: 0, r: 5, dmg: 3, color: '#fff',
+   427→      type: 'circle', t: 0, active: true, warn: 0, ...b,
+   428→    };
+   429→    this.bullets.push(bu);
+   430→    return bu;
+   431→  }
+   432→
+   433→  private updateBullets(dt: number) {
+   434→    for (let i = this.bullets.length - 1; i >= 0; i--) {
+   435→      const b = this.bullets[i];
+   436→      b.t += dt;
+   437→      if (b.update) b.update(b, this.bf, dt);
+   438→      b.x += b.vx * dt;
+   439→      b.y += b.vy * dt;
+   440→      // 弹跳
+   441→      if (b.bounces) {
+   442→        if (b.x < this.box.x + b.r) { b.x = this.box.x + b.r; b.vx = Math.abs(b.vx); }
+   443→        if (b.x > this.box.x + this.box.w - b.r) { b.x = this.box.x + this.box.w - b.r; b.vx = -Math.abs(b.vx); }
+   444→        if (b.y < this.box.y + b.r) { b.y = this.box.y + b.r; b.vy = Math.abs(b.vy); }
+   445→        if (b.y > this.box.y + this.box.h - b.r) { b.y = this.box.y + this.box.h - b.r; b.vy = -Math.abs(b.vy); }
+   446→      }
+   447→      // 生命周期
+   448→      if (b.life !== undefined && b.t > b.life + (b.warn || 0)) { this.bullets.splice(i, 1); continue; }
+   449→      // 越界清理
+   450→      if (!b.bounces && !b.life && b.life !== 0) {
+   451→        if (b.x < this.box.x - 90 || b.x > this.box.x + this.box.w + 90 || b.y < this.box.y - 90 || b.y > this.box.y + this.box.h + 90) {
+   452→          this.bullets.splice(i, 1); continue;
+   453→        }
+   454→      }
+   455→      // 碰撞
+   456→      if (this.soulInv <= 0 && b.t >= (b.warn || 0)) {
+   457→        if (this.hitSoul(b)) {
+   458→          const dmg = Math.max(1, b.dmg);
+   459→          G.hp = Math.max(0, G.hp - dmg);
+   460→          this.soulInv = 1.0;
+   461→          this.shake = 0.3;
+   462→          sfx('hurt');
+   463→          this.particles.spawn(this.soul.x, this.soul.y, 8, PAL.soul, 70, 2, 0.4);
+   464→          if (G.hp <= 0) { this.die(); return; }
+   465→        }
+   466→      }
+   467→    }
+   468→  }
+   469→
+   470→  private hitSoul(b: Bullet): boolean {
+   471→    const sr = 6;
+   472→    if (b.type === 'beam') {
+   473→      // 旋转矩形
+   474→      const a = b.angle || 0;
+   475→      const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
+   476→      const lx = dx * Math.cos(-a) - dy * Math.sin(-a);
+   477→      const ly = dx * Math.sin(-a) + dy * Math.cos(-a);
+   478→      return Math.abs(lx) < (b.w || 10) / 2 + sr && Math.abs(ly) < (b.h || 10) / 2 + sr;
+   479→    }
+   480→    if (b.type === 'tent') {
+   481→      return this.soul.x > b.x - (b.w || 20) / 2 - sr && this.soul.x < b.x + (b.w || 20) / 2 + sr
+   482→        && this.soul.y > b.y - (b.h || 20) / 2 - sr && this.soul.y < b.y + (b.h || 20) / 2 + sr;
+   483→    }
+   484→    if (b.type === 'static') {
+   485→      return this.soul.x > b.x - (b.w || 12) / 2 - sr && this.soul.x < b.x + (b.w || 12) / 2 + sr
+   486→        && this.soul.y > b.y - (b.h || 12) / 2 - sr && this.soul.y < b.y + (b.h || 12) / 2 + sr;
+   487→    }
+   488→    const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
+   489→    return dx * dx + dy * dy < (b.r + sr) * (b.r + sr);
+   490→  }
+   491→
+   492→  /* ---------------- 胜负结算 ---------------- */
+   493→
+   494→  private killEnemy(e: BattleEnemy) {
+   495→    e.dead = true;
+   496→    this.anyKilled = true;
+   497→    G.kills++;
+   498→    G.humanity = clamp(G.humanity - 8, 0, 100);
+   499→    changeSanitySafe(-4);
+   500→    this.particles.spawn(this.enemyX(this.enemies.indexOf(e)), this.enemyY(e) - 40, 26, e.def.dust, 90, 3, 1.1);
+   501→    sfx('boom');
+   502→  }
+   503→
+   504→  private spareEnemy(e: BattleEnemy) {
+   505→    e.spared = true;
+   506→    G.spares++;
+   507→    G.humanity = clamp(G.humanity + 5, 0, 100);
+   508→    changeSanitySafe(3);
+   509→    sfx('spare');
+   510→    this.particles.spawn(this.enemyX(this.enemies.indexOf(e)), this.enemyY(e) - 40, 18, PAL.yellow, 60, 2, 0.9);
+   511→    this.typer.set(e.def.onSpareText || '你饶恕了对方。');
+   512→    this.phase = 'text'; this.afterText = 'enemy';
+   513→  }
+   514→
+   515→  private checkAllDone(): boolean {
+   516→    if (this.enemies.every((e) => e.dead || e.spared)) {
+   517→      this.result = this.anyKilled ? 'kill' : 'spare';
+   518→      this.finishBattle();
+   519→      return true;
+   520→    }
+   521→    return false;
+   522→  }
+   523→
+   524→  private finishBattle() {
+   525→    this.bullets = [];
+   526→    this.pattern = null;
+   527→    stopMusic();
+   528→    const e0 = this.enemies[0];
+   529→    let text: string;
+   530→    if (this.result === 'survive') {
+   531→      text = '它退开了。你活了下来——这就是胜利。';
+   532→      G.spares++;
+   533→      G.humanity = clamp(G.humanity + 5, 0, 100);
+   534→      changeSanitySafe(3);
+   535→    } else if (this.result === 'flee') {
+   536→      text = '你逃离了战斗。';
+   537→    } else if (this.result === 'spare') {
+   538→      text = e0?.def.onSpareText || '你赢得了战斗：没有流血。';
+   539→    } else {
+   540→      text = e0?.def.onKillText || '你赢了。周围安静了下来。';
+   541→    }
+   542→    this.typer.set(text);
+   543→    this.phase = 'result';
+   544→  }
+   545→
+   546→  private die() {
+   547→    this.phase = 'dead';
+   548→    this.pt = 0;
+   549→    this.bullets = [];
+   550→    stopMusic();
+   551→    sfx('shatter');
+   552→  }
+   553→
+   554→  private upDead(_dt: number) {
+   555→    if (this.pt > 1.8) {
+   556→      this.cfg.onDeath();
+   557→    }
+   558→  }
+   559→
+   560→  /* ---------------- 文本阶段 ---------------- */
+   561→
+   562→  private upText(dt: number) {
+   563→    this.typer.update(dt);
+   564→    if (Input.pressed('confirm')) {
+   565→      if (!this.typer.done) this.typer.skip();
+   566→      else {
+   567→        if (this.checkAllDone()) return;
+   568→        if (this.afterText === 'enemy') this.startEnemyTurn();
+   569→        else this.toMenu();
+   570→      }
+   571→    }
+   572→  }
+   573→
+   574→  private upResult(dt: number) {
+   575→    this.typer.update(dt);
+   576→    if (Input.pressed('confirm') && this.typer.done) {
+   577→      const r = this.result || 'spare';
+   578→      this.cfg.onEnd(r);
+   579→    }
+   580→  }
+   581→
+   582→  /* ---------------- 工具 ---------------- */
+   583→
+   584→  private liveEnemies() { return this.enemies.filter((e) => !e.dead && !e.spared); }
+   585→  private enemyX(i: number) {
+   586→    const n = this.enemies.length;
+   587→    return W / 2 + (i - (n - 1) / 2) * (n > 1 ? 200 : 0);
+   588→  }
+   589→  private enemyY(e: BattleEnemy) { return 175 + (e.def.yoff || 0); }
+   590→
+   591→  private updateBoxTween(dt: number) {
+   592→    const k = 10 * dt;
+   593→    this.box.w += (this.box.tw - this.box.w) * k;
+   594→    this.box.h += (this.box.th - this.box.h) * k;
+   595→    this.box.x = W / 2 - this.box.w / 2;
+   596→    this.box.y = 300 - this.box.h / 2;
+   597→  }
+   598→
+   599→  /* ============================================================
+   600→   * 绘制
+   601→   * ============================================================ */
+   602→
+   603→  draw(g: CanvasRenderingContext2D) {
+   604→    g.fillStyle = '#020304';
+   605→    g.fillRect(0, 0, W, H);
+   606→    g.save();
+   607→    if (this.shake > 0) g.translate((rng() - 0.5) * this.shake * 16, (rng() - 0.5) * this.shake * 16);
+   608→
+   609→    // 敌人
+   610→    this.enemies.forEach((e, i) => {
+   611→      if (e.dead && this.particles.list.length === 0) return;
+   612→      if (e.dead) return;
+   613→      if (e.spared) return;
+   614→      const bob = Math.sin(Date.now() / 400 + i) * 4;
+   615→      const x = this.enemyX(i) + (e.shake > 0 ? (rng() - 0.5) * 10 : 0);
+   616→      const y = this.enemyY(e) + bob;
+   617→      const spr = SPR[e.def.sprite];
+   618→      if (spr) {
+   619→        if (e.flash > 0 && Math.floor(e.flash * 20) % 2 === 0) {
+   620→          g.globalAlpha = 0.55;
+   621→        }
+   622→        g.drawImage(spr, Math.round(x - spr.width / 2), Math.round(y - spr.height));
+   623→        g.globalAlpha = 1;
+   624→      }
+   625→      // 名字 + 血条
+   626→      const spareable = e.pacified >= e.def.spareAt;
+   627→      drawText(g, e.def.name, this.enemyX(i) - 30, this.enemyY(e) + 6, spareable ? PAL.yellow : PAL.ui, 14, true);
+   628→      if (e.hpbarT > 0 && !e.def.noKill) {
+   629→        const bw = 80;
+   630→        g.fillStyle = '#3a1013';
+   631→        g.fillRect(this.enemyX(i) - bw / 2, this.enemyY(e) + 24, bw, 6);
+   632→        g.fillStyle = PAL.hp;
+   633→        g.fillRect(this.enemyX(i) - bw / 2, this.enemyY(e) + 24, bw * (e.hp / e.maxhp), 6);
+   634→      }
+   635→    });
+   636→
+   637→    // 目标选择光标
+   638→    if (this.phase === 'target') {
+   639→      const e = this.enemies[this.target];
+   640→      if (e) {
+   641→        const x = this.enemyX(this.target);
+   642→        const y = this.enemyY(e) - 60 + Math.sin(Date.now() / 180) * 3;
+   643→        const spr = SPR.heart;
+   644→        if (spr) g.drawImage(spr, Math.round(x - spr.width / 2), Math.round(y));
+   645→      }
+   646→    }
+   647→
+   648→    // 泡泡
+   649→    if (this.bubble) {
+   650→      const e = this.patternEnemy;
+   651→      if (e) {
+   652→        const bx = this.enemyX(this.enemies.indexOf(e)) + 30;
+   653→        const by = this.enemyY(e) - 90;
+   654→        g.fillStyle = '#e8e6dd';
+   655→        g.fillRect(bx, by, 150, 34);
+   656→        g.fillStyle = '#05070a';
+   657→        g.fillRect(bx + 3, by + 3, 144, 28);
+   658→        drawText(g, this.bubble.text, bx + 10, by + 10, PAL.ui, 13);
+   659→      }
+   660→    }
+   661→
+   662→    // 战斗箱
+   663→    g.strokeStyle = PAL.ui;
+   664→    g.lineWidth = 3.5;
+   665→    g.strokeRect(this.box.x, this.box.y, this.box.w, this.box.h);
+   666→    g.fillStyle = 'rgba(0,0,0,0.85)';
+   667→    g.fillRect(this.box.x + 2, this.box.y + 2, this.box.w - 4, this.box.h - 4);
+   668→
+   669→    // 箱内内容
+   670→    g.save();
+   671→    g.beginPath();
+   672→    g.rect(this.box.x + 2, this.box.y + 2, this.box.w - 4, this.box.h - 4);
+   673→    g.clip();
+   674→
+   675→    if (this.phase === 'menu' || this.phase === 'intro' || this.phase === 'text' || this.phase === 'result' || this.phase === 'target' || this.phase === 'acts' || this.phase === 'items' || this.phase === 'mercy') {
+   676→      this.drawBoxText(g);
+   677→    }
+   678→    if (this.phase === 'attackbar') this.drawAttackBar(g);
+   679→    if (this.phase === 'enemyTurn' || this.phase === 'attackAnim') {
+   680→      this.drawBullets(g);
+   681→    }
+   682→    g.restore();
+   683→
+   684→    // 灵魂（在箱内，clip 外绘制以免裁剪心跳闪烁）——改为 clip 内
+   685→    if (this.phase === 'enemyTurn' || this.phase === 'attackAnim') {
+   686→      const blink = this.soulInv > 0 && Math.floor(Date.now() / 80) % 2 === 0;
+   687→      if (!blink) {
+   688→        const key = this.dashT > 0 ? 'heart_dash' : 'heart';
+   689→        const spr = SPR[key];
+   690→        if (spr) g.drawImage(spr, Math.round(this.soul.x - spr.width / 2), Math.round(this.soul.y - spr.height / 2));
+   691→      }
+   692→    }
+   693→
+   694→    // 粒子 & 伤害数字
+   695→    this.particles.draw(g);
+   696→    for (const d of this.dmgNums) {
+   697→      const a = 1 - d.t / 1.1;
+   698→      g.globalAlpha = a;
+   699→      drawText(g, d.miss ? 'MISS' : String(d.v), d.x - 10, d.y - d.t * 30, PAL.danger, 20, true);
+   700→      g.globalAlpha = 1;
+   701→    }
+   702→
+   703→    // 底部 UI
+   704→    this.drawBottomUI(g);
+   705→
+   706→    // 静电特效
+   707→    if (this.bf.staticFx > 0.05) {
+   708→      g.globalAlpha = this.bf.staticFx * 0.35;
+   709→      g.fillStyle = '#fff';
+   710→      for (let i = 0; i < 40; i++) {
+   711→        g.fillRect(rng() * W, rng() * H, 2, 2);
+   712→      }
+   713→      g.globalAlpha = 1;
+   714→    }
+   715→    if (this.bf.flash > 0) {
+   716→      g.globalAlpha = this.bf.flash * 3;
+   717→      g.fillStyle = '#000';
+   718→      g.fillRect(0, 0, W, H);
+   719→      g.globalAlpha = 1;
+   720→    }
+   721→
+   722→    // 低血量红晕
+   723→    if (G.hp > 0 && G.hp <= G.maxhp * 0.3) {
+   724→      const pulse = (Math.sin(Date.now() / 200) + 1) / 2;
+   725→      g.globalAlpha = 0.12 + pulse * 0.1;
+   726→      const grad = g.createRadialGradient(W / 2, H / 2, 180, W / 2, H / 2, 420);
+   727→      grad.addColorStop(0, 'rgba(0,0,0,0)');
+   728→      grad.addColorStop(1, '#c81423');
+   729→      g.fillStyle = grad;
+   730→      g.fillRect(0, 0, W, H);
+   731→      g.globalAlpha = 1;
+   732→    }
+   733→
+   734→    // 死亡动画
+   735→    if (this.phase === 'dead') this.drawDead(g);
+   736→
+   737→    g.restore();
+   738→  }
+   739→
+   740→  private drawBoxText(g: CanvasRenderingContext2D) {
+   741→    let text = '';
+   742→    if (this.phase === 'intro' || this.phase === 'text' || this.phase === 'result') text = this.typer.text;
+   743→    else if (this.phase === 'menu') text = '* ' + this.flavor.text;
+   744→    else if (this.phase === 'target') text = this.mode === 'fight' ? '* 选择目标。' : '* 对谁使用行动？';
+   745→    else if (this.phase === 'acts') {
+   746→      const e = this.enemies[this.target] || this.liveEnemies()[0];
+   747→      if (e) {
+   748→        const acts = e.def.acts;
+   749→        acts.forEach((a, i) => {
+   750→          const y = this.box.y + 14 + i * 26;
+   751→          if (i === this.listSel) {
+   752→            const spr = SPR.heart;
+   753→            if (spr) g.drawImage(spr, this.box.x + 14, y + 3);
+   754→          }
+   755→          drawText(g, a.name, this.box.x + 40, y, PAL.ui, 15);
+   756→        });
+   757→        return;
+   758→      }
+   759→    } else if (this.phase === 'items') {
+   760→      G.items.forEach((slot, i) => {
+   761→        const y = this.box.y + 14 + i * 26;
+   762→        if (i === this.listSel) {
+   763→          const spr = SPR.heart;
+   764→          if (spr) g.drawImage(spr, this.box.x + 14, y + 3);
+   765→        }
+   766→        drawText(g, `${ITEMS[slot.id]?.name || slot.id} ×${slot.n}`, this.box.x + 40, y, PAL.ui, 15);
+   767→      });
+   768→      return;
+   769→    } else if (this.phase === 'mercy') {
+   770→      const canFlee = this.cfg.opts?.canFlee !== false;
+   771→      const opts = ['饶恕', ...(canFlee ? ['逃跑'] : [])];
+   772→      opts.forEach((o, i) => {
+   773→        const y = this.box.y + 14 + i * 26;
+   774→        if (i === this.listSel) {
+   775→          const spr = SPR.heart;
+   776→          if (spr) g.drawImage(spr, this.box.x + 14, y + 3);
+   777→        }
+   778→        const e = this.liveEnemies()[0];
+   779→        const col = o === '饶恕' && e && e.pacified >= e.def.spareAt ? PAL.yellow : PAL.ui;
+   780→        drawText(g, o, this.box.x + 40, y, col, 15);
+   781→      });
+   782→      return;
+   783→    }
+   784→    // 普通文本折行
+   785→    const lines = wrapText(text, this.box.w - 30, 15);
+   786→    let y = this.box.y + 14;
+   787→    for (const ln of lines) {
+   788→      drawText(g, ln, this.box.x + 18, y, PAL.ui, 15);
+   789→      y += 21;
+   790→    }
+   791→    if ((this.phase === 'text' || this.phase === 'intro' || this.phase === 'result') && this.typer.done) {
+   792→      if (Math.floor(Date.now() / 400) % 2 === 0) drawText(g, '▼', this.box.x + this.box.w - 24, this.box.y + this.box.h - 22, PAL.uiDim, 12);
+   793→    }
+   794→  }
+   795→
+   796→  private drawAttackBar(g: CanvasRenderingContext2D) {
+   797→    // 目标板
+   798→    const bx = this.box.x + 20, bw = this.box.w - 40;
+   799→    const by = this.box.y + 24, bh = this.box.h - 48;
+   800→    g.fillStyle = '#1a1e24';
+   801→    g.fillRect(bx, by, bw, bh);
+   802→    // 中心线区域
+   803→    const cx = bx + bw / 2;
+   804→    g.fillStyle = 'rgba(216,164,58,0.25)';
+   805→    g.fillRect(cx - 14, by, 28, bh);
+   806→    g.fillStyle = 'rgba(216,164,58,0.5)';
+   807→    g.fillRect(cx - 3, by, 6, bh);
+   808→    // 移动条
+   809→    const px = bx + clamp(this.curAttack, 0, bw);
+   810→    g.fillStyle = '#fff';
+   811→    g.fillRect(px - 3, by - 6, 6, bh + 12);
+   812→    g.fillStyle = PAL.soul;
+   813→    g.fillRect(px - 2, by - 4, 4, bh + 8);
+   814→    drawText(g, 'Z —— 停在中心！', this.box.x + 18, this.box.y + this.box.h - 26, PAL.uiDim, 12);
+   815→  }
+   816→
+   817→  private drawBullets(g: CanvasRenderingContext2D) {
+   818→    for (const b of this.bullets) {
+   819→      const warning = b.t < (b.warn || 0);
+   820→      g.save();
+   821→      switch (b.type) {
+   822→        case 'circle':
+   823→        case 'orb': {
+   824→          if (warning) {
+   825→            g.globalAlpha = 0.35;
+   826→            g.fillStyle = b.color;
+   827→            g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
+   828→          } else {
+   829→            g.fillStyle = b.color;
+   830→            g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
+   831→            g.fillStyle = 'rgba(255,255,255,0.5)';
+   832→            g.beginPath(); g.arc(b.x - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.45, 0, Math.PI * 2); g.fill();
+   833→            if (b.type === 'orb') {
+   834→              g.strokeStyle = 'rgba(255,255,255,0.6)';
+   835→              g.lineWidth = 1.5;
+   836→              g.beginPath(); g.arc(b.x, b.y, b.r + 3, 0, Math.PI * 2); g.stroke();
+   837→            }
+   838→          }
+   839→          break;
+   840→        }
+   841→        case 'shard': {
+   842→          const a = Math.atan2(b.vy, b.vx);
+   843→          g.translate(b.x, b.y);
+   844→          g.rotate(a);
+   845→          g.fillStyle = warning ? 'rgba(185,194,201,0.35)' : b.color;
+   846→          g.beginPath();
+   847→          g.moveTo(8, 0); g.lineTo(-6, -5); g.lineTo(-6, 5);
+   848→          g.closePath(); g.fill();
+   849→          break;
+   850→        }
+   851→        case 'beam': {
+   852→          g.translate(b.x, b.y);
+   853→          g.rotate(b.angle || 0);
+   854→          if (warning) {
+   855→            g.strokeStyle = b.color;
+   856→            g.lineWidth = 2;
+   857→            g.strokeRect(-(b.w || 10) / 2, -(b.h || 10) / 2, b.w || 10, b.h || 10);
+   858→          } else {
+   859→            g.fillStyle = b.color;
+   860→            g.fillRect(-(b.w || 10) / 2, -(b.h || 10) / 2, b.w || 10, b.h || 10);
+   861→            g.fillStyle = 'rgba(255,255,255,0.45)';
+   862→            g.fillRect(-(b.w || 10) / 4, -(b.h || 10) / 2, (b.w || 10) / 2, b.h || 10);
+   863→          }
+   864→          break;
+   865→        }
+   866→        case 'static': {
+   867→          if (warning) {
+   868→            g.strokeStyle = 'rgba(232,230,221,0.5)';
+   869→            g.lineWidth = 1.5;
+   870→            g.strokeRect(b.x - (b.w || 12) / 2, b.y - (b.h || 12) / 2, b.w || 12, b.h || 12);
+   871→          } else {
+   872→            g.fillStyle = Math.floor(Date.now() / 40) % 2 === 0 ? b.color : '#9a9890';
+   873→            g.fillRect(b.x - (b.w || 12) / 2, b.y - (b.h || 12) / 2, b.w || 12, b.h || 12);
+   874→          }
+   875→          break;
+   876→        }
+   877→        case 'tent': {
+   878→          const w = b.w || 20, h = b.h || 20;
+   879→          if (warning) {
+   880→            g.strokeStyle = 'rgba(232,230,221,0.7)';
+   881→            g.lineWidth = 2;
+   882→            g.setLineDash([6, 4]);
+   883→            g.strokeRect(b.x - w / 2, b.y - h / 2, w, h);
+   884→          } else {
+   885→            g.fillStyle = '#14171c';
+   886→            g.fillRect(b.x - w / 2, b.y - h / 2, w, h);
+   887→            g.strokeStyle = '#3a4048';
+   888→            g.lineWidth = 2;
+   889→            g.strokeRect(b.x - w / 2, b.y - h / 2, w, h);
+   890→          }
+   891→          break;
+   892→        }
+   893→        case 'word': {
+   894→          if (!warning) {
+   895→            drawText(g, b.word || '?', b.x - 8, b.y - 9, b.color, 16, true);
+   896→          } else {
+   897→            g.globalAlpha = 0.4;
+   898→            drawText(g, b.word || '?', b.x - 8, b.y - 9, b.color, 16, true);
+   899→          }
+   900→          break;
+   901→        }
+   902→        case 'hand': {
+   903→          g.fillStyle = b.color;
+   904→          g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
+   905→          g.strokeStyle = b.color;
+   906→          g.lineWidth = 2;
+   907→          for (let k = -1; k <= 1; k++) {
+   908→            g.beginPath();
+   909→            g.moveTo(b.x + k * 4, b.y - b.r);
+   910→            g.lineTo(b.x + k * 5, b.y - b.r - 6);
+   911→            g.stroke();
+   912→          }
+   913→          break;
+   914→        }
+   915→      }
+   916→      g.restore();
+   917→    }
+   918→  }
+   919→
+   920→  private drawBottomUI(g: CanvasRenderingContext2D) {
+   921→    // 状态行
+   922→    const y = 402;
+   923→    drawText(g, '皮特罗·威尔逊', 44, y, PAL.ui, 14, true);
+   924→    drawText(g, `意志 LV ${1 + Math.floor(G.spares / 3)}`, 190, y, PAL.uiDim, 14);
+   925→    drawText(g, `HP ${G.hp} / ${G.maxhp}`, 330, y, PAL.ui, 14, true);
+   926→    // HP 条
+   927→    const hbW = 120;
+   928→    g.fillStyle = '#3a1013';
+   929→    g.fillRect(420, y + 3, hbW, 10);
+   930→    g.fillStyle = PAL.hp;
+   931→    g.fillRect(420, y + 3, hbW * (G.hp / G.maxhp), 10);
+   932→    // 能量
+   933→    g.fillStyle = '#12303a';
+   934→    g.fillRect(420, y + 16, hbW, 6);
+   935→    g.fillStyle = PAL.energy;
+   936→    g.fillRect(420, y + 16, hbW * (G.energy / 100), 6);
+   937→    drawText(g, '能量', 386, y + 13, PAL.uiDim, 11);
+   938→
+   939→    // 按钮
+   940→    const labels = ['战斗', '行动', '物品', '仁慈'];
+   941→    const bw = 128, gap = 14;
+   942→    const total = labels.length * bw + (labels.length - 1) * gap;
+   943→    const x0 = (W - total) / 2;
+   944→    const by = 424;
+   945→    labels.forEach((l, i) => {
+   946→      const bx = x0 + i * (bw + gap);
+   947→      const sel = this.phase === 'menu' && this.btnSel === i;
+   948→      g.fillStyle = sel ? '#f0b429' : '#e8a13a';
+   949→      g.fillRect(bx, by, bw, 38);
+   950→      g.fillStyle = '#05070a';
+   951→      g.fillRect(bx + 3, by + 3, bw - 6, 32);
+   952→      drawText(g, l, bx + bw / 2 - l.length * 9, by + 10, sel ? PAL.yellow : PAL.suit, 18, true);
+   953→      if (sel) {
+   954→        const spr = SPR.heart;
+   955→        if (spr) g.drawImage(spr, bx + 10, by + 12);
+   956→      }
+   957→    });
+   958→    // 泡泡期间的对白也显示提示
+   959→    if (this.phase === 'enemyTurn' && this.bubble) {
+   960→      drawText(g, '方向键 移动灵魂 · Shift 排斥冲刺（-6能量）', 44, 468, PAL.uiDim, 12);
+   961→    }
+   962→  }
+   963→
+   964→  private drawDead(g: CanvasRenderingContext2D) {
+   965→    const p = Math.min(1, this.pt / 0.6);
+   966→    g.fillStyle = 'rgba(2,3,4,0.75)';
+   967→    g.fillRect(0, 0, W, H);
+   968→    const spr = SPR.heart;
+   969→    if (spr && this.pt < 0.6) {
+   970→      // 碎裂
+   971→      g.drawImage(spr, this.soul.x - spr.width / 2, this.soul.y - spr.height / 2);
+   972→      g.fillStyle = PAL.soul;
+   973→      const n = Math.floor(p * 6);
+   974→      for (let i = 0; i < n; i++) {
+   975→        const a = i * 1.05;
+   976→        const d = 20 + this.pt * 120;
+   977→        g.fillRect(this.soul.x + Math.cos(a) * d - 2, this.soul.y + Math.sin(a) * d + this.pt * 160 - 2, 5, 5);
+   978→      }
+   979→    } else {
+   980→      for (let i = 0; i < 6; i++) {
+   981→        const a = i * 1.05;
+   982→        const d = 20 + Math.min(1, this.pt - 0.3) * 160;
+   983→        g.fillStyle = PAL.soul;
+   984→        g.fillRect(this.soul.x + Math.cos(a) * d - 2, this.soul.y + Math.sin(a) * d + Math.min(1, Math.max(0, this.pt - 0.3)) * 220 - 2, 5, 5);
+   985→      }
+   986→    }
+   987→  }
+   988→}
+   989→
+   990→/* 精神变动辅助 */
+   991→function changeSanitySafe(d: number) { changeSanity(d); }
+   992→

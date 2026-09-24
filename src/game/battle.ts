@@ -5,7 +5,7 @@
 
 import {
   Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText,
-  clamp, sfxDeny, sfxMenu, Particles, rng, changeSanity,
+  clamp, sfxDeny, sfxMenu, Particles, Rings, rng, changeSanity, drawPanel, drawCRT, drawRule,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { sfx, playMusic, stopMusic } from './audio';
@@ -57,7 +57,7 @@ export class BattleScene implements Scene {
   typer = new Typer();
   flavor = new Typer();
   particles = new Particles();
-  dmgNums: { x: number; y: number; v: number; t: number; miss?: boolean }[] = [];
+  dmgNums: { x: number; y: number; v: number; t: number; miss?: boolean; crit?: boolean }[] = [];
   turn = 0;
   result: BattleResult | null = null;
   bubble: { text: string; t: number } | null = null;
@@ -67,6 +67,14 @@ export class BattleScene implements Scene {
   curAttack = 0;          // 攻击条位置
   attackHit = false;
   sanityEchoT = 0;
+  /* --- 特效/机制增强 --- */
+  hitstop = 0;                       // 命中停顿
+  rings = new Rings();               // 圆环特效
+  slash: { x: number; y: number; t: number; crit: boolean }[] = [];
+  fleeTries = 0;                     // 逃跑递增概率
+  lvSeen = 1;                        // 意志等级成长
+  lvBanner: { t: number; lv: number } | null = null;
+  tAll = 0;
 
   constructor(public cfg: BattleConfig) {
     const opts = cfg.opts || {};
@@ -74,10 +82,11 @@ export class BattleScene implements Scene {
       const def = ENEMIES[id];
       if (!def) continue;
       this.enemies.push({
-        id, def, hp: def.hp, maxhp: def.hp, pacified: 0, turn: 0, mood: 0,
-        flash: 0, shake: 0, dead: false, spared: false, hpbarT: 0,
+        id, def, hp: def.hp, maxhp: def.hp, dispHp: def.hp, pacified: 0, turn: 0, mood: 0,
+        flash: 0, shake: 0, dead: false, deadT: 0, spared: false, hpbarT: 0,
       });
     }
+    this.lvSeen = 1 + Math.floor(G.spares / 3);
     this.bf = {
       box: this.box, soul: this.soul, t: 0, dt: 0, state: {},
       spawn: (b) => this.spawnBullet(b),
@@ -93,12 +102,25 @@ export class BattleScene implements Scene {
 
   update(dt: number) {
     this.pt += dt;
+    this.tAll += dt;
+    // 命中停顿（全局冻结，营造打击感）
+    if (this.hitstop > 0) {
+      this.hitstop -= dt;
+      return;
+    }
+    this.rings.update(dt);
+    for (const s of this.slash) s.t += dt;
+    this.slash = this.slash.filter((s) => s.t < 0.42);
+    if (this.lvBanner) { this.lvBanner.t -= dt; if (this.lvBanner.t <= 0) this.lvBanner = null; }
     this.shake = Math.max(0, this.shake - dt);
     this.particles.update(dt);
     for (const e of this.enemies) {
       e.flash = Math.max(0, e.flash - dt);
       e.shake = Math.max(0, e.shake - dt);
       e.hpbarT = Math.max(0, e.hpbarT - dt);
+      if (e.dead) e.deadT += dt;
+      // 血条缓动
+      e.dispHp += (e.hp - e.dispHp) * Math.min(1, 10 * dt);
     }
     for (const d of this.dmgNums) d.t += dt;
     this.dmgNums = this.dmgNums.filter((d) => d.t < 1.1);
@@ -209,11 +231,12 @@ export class BattleScene implements Scene {
         const e = this.enemies[this.target] || this.liveEnemies()[0];
         const act = e.def.acts[this.listSel];
         const res = act.run(e);
-        this.typer.set(res || '……');
-        this.phase = 'text'; this.afterText = 'enemy';
-        if (e.pacified >= e.def.spareAt) {
-          // 已可饶恕提示
+        let text = res || '……';
+        if (e.pacified >= e.def.spareAt && e.def.spareAt < 999) {
+          text += '——它的名字变成了黄色。可以选择「仁慈 → 饶恕」。';
         }
+        this.typer.set(text);
+        this.phase = 'text'; this.afterText = 'enemy';
       } else if (which === 'items') {
         const slot = G.items[this.listSel];
         if (!slot) { sfxDeny(); return; }
@@ -253,13 +276,16 @@ export class BattleScene implements Scene {
       this.phase = 'text'; this.afterText = 'enemy';
       return;
     }
-    if (rng() < 0.55) {
+    // 每次尝试逃跑成功率递增，避免卡死循环
+    const chance = Math.min(0.85, 0.5 + this.fleeTries * 0.15);
+    if (rng() < chance) {
       sfx('flee');
       this.result = 'flee';
       this.typer.set('你从战斗中脱身了。没有人追上来。');
       this.phase = 'result';
     } else {
-      this.typer.set('你没能逃开。');
+      this.fleeTries++;
+      this.typer.set('你没能逃开。（再试一次的话……）');
       this.phase = 'text'; this.afterText = 'enemy';
     }
   }
@@ -281,14 +307,21 @@ export class BattleScene implements Scene {
       sfx('slash');
       const center = this.box.w / 2;
       const acc = clamp(1 - Math.abs(this.curAttack - center) / (this.box.w / 2), 0, 1);
+      const crit = acc > 0.94;
       const e = this.enemies[this.target];
-      const raw = Math.round(G.atk * (0.45 + 0.75 * acc)) + (acc > 0.94 ? 3 : 0);
+      const raw = Math.round(G.atk * (0.45 + 0.75 * acc)) + (crit ? 3 : 0);
       const dmg = Math.max(1, raw - (e?.def.def || 0));
       if (e && !e.dead && !e.spared) {
         e.hp = Math.max(0, e.hp - dmg);
         e.flash = 0.5; e.shake = 0.4; e.hpbarT = 1.2;
-        this.dmgNums.push({ x: this.enemyX(this.enemies.indexOf(e)), y: this.enemyY(e) - 60, v: dmg, t: 0 });
-        this.shake = 0.25;
+        const ex = this.enemyX(this.enemies.indexOf(e));
+        const ey = this.enemyY(e);
+        this.dmgNums.push({ x: ex, y: ey - 60, v: dmg, t: 0, crit });
+        this.shake = crit ? 0.4 : 0.25;
+        this.hitstop = crit ? 0.09 : 0.055;
+        this.slash.push({ x: ex, y: ey - 46, t: 0, crit });
+        this.particles.spawn(ex, ey - 46, crit ? 16 : 8, crit ? PAL.yellow : '#e8e6dd', 120, 2, 0.5);
+        if (crit) sfx('crit');
         sfx('hit');
         if (e.hp <= 0) this.killEnemy(e);
       }
@@ -459,8 +492,9 @@ export class BattleScene implements Scene {
           G.hp = Math.max(0, G.hp - dmg);
           this.soulInv = 1.0;
           this.shake = 0.3;
+          this.hitstop = 0.06;
           sfx('hurt');
-          this.particles.spawn(this.soul.x, this.soul.y, 8, PAL.soul, 70, 2, 0.4);
+          this.particles.spawn(this.soul.x, this.soul.y, 10, PAL.soul, 80, 2, 0.4);
           if (G.hp <= 0) { this.die(); return; }
         }
       }
@@ -493,11 +527,17 @@ export class BattleScene implements Scene {
 
   private killEnemy(e: BattleEnemy) {
     e.dead = true;
+    e.deadT = 0;
     this.anyKilled = true;
     G.kills++;
     G.humanity = clamp(G.humanity - 8, 0, 100);
     changeSanitySafe(-4);
-    this.particles.spawn(this.enemyX(this.enemies.indexOf(e)), this.enemyY(e) - 40, 26, e.def.dust, 90, 3, 1.1);
+    const ex = this.enemyX(this.enemies.indexOf(e));
+    const ey = this.enemyY(e);
+    this.particles.spawn(ex, ey - 40, 30, e.def.dust, 100, 3, 1.2, -30);
+    this.rings.spawn(ex, ey - 40, e.def.dust, 54, 0.5);
+    this.shake = 0.45;
+    this.hitstop = 0.1;
     sfx('boom');
   }
 
@@ -506,10 +546,28 @@ export class BattleScene implements Scene {
     G.spares++;
     G.humanity = clamp(G.humanity + 5, 0, 100);
     changeSanitySafe(3);
+    this.checkLv();
     sfx('spare');
-    this.particles.spawn(this.enemyX(this.enemies.indexOf(e)), this.enemyY(e) - 40, 18, PAL.yellow, 60, 2, 0.9);
+    const ex = this.enemyX(this.enemies.indexOf(e));
+    const ey = this.enemyY(e);
+    this.rings.spawn(ex, ey - 40, PAL.yellow, 62, 0.65);
+    this.rings.spawn(ex, ey - 40, PAL.yellow, 40, 0.5, 8);
+    this.particles.spawn(ex, ey - 40, 20, PAL.yellow, 70, 2, 1);
     this.typer.set(e.def.onSpareText || '你饶恕了对方。');
     this.phase = 'text'; this.afterText = 'enemy';
+  }
+
+  /** 意志等级成长：每能3次不杀，生命上限+2 */
+  private checkLv() {
+    const lv = 1 + Math.floor(G.spares / 3);
+    if (lv > this.lvSeen) {
+      const up = (lv - this.lvSeen) * 2;
+      this.lvSeen = lv;
+      G.maxhp += up;
+      G.hp = clamp(G.hp + up, 0, G.maxhp);
+      this.lvBanner = { t: 2.4, lv };
+      sfx('lvup');
+    }
   }
 
   private checkAllDone(): boolean {
@@ -532,6 +590,7 @@ export class BattleScene implements Scene {
       G.spares++;
       G.humanity = clamp(G.humanity + 5, 0, 100);
       changeSanitySafe(3);
+      this.checkLv();
     } else if (this.result === 'flee') {
       text = '你逃离了战斗。';
     } else if (this.result === 'spare') {
@@ -608,31 +667,72 @@ export class BattleScene implements Scene {
 
     // 敌人
     this.enemies.forEach((e, i) => {
-      if (e.dead && this.particles.list.length === 0) return;
-      if (e.dead) return;
       if (e.spared) return;
+      if (e.dead && e.deadT > 0.45) return;
+      const dissolve = e.dead ? 1 - e.deadT / 0.45 : 1;
       const bob = Math.sin(Date.now() / 400 + i) * 4;
       const x = this.enemyX(i) + (e.shake > 0 ? (rng() - 0.5) * 10 : 0);
       const y = this.enemyY(e) + bob;
       const spr = SPR[e.def.sprite];
       if (spr) {
         if (e.flash > 0 && Math.floor(e.flash * 20) % 2 === 0) {
-          g.globalAlpha = 0.55;
+          g.globalAlpha = 0.55 * dissolve;
+        } else {
+          g.globalAlpha = dissolve;
         }
-        g.drawImage(spr, Math.round(x - spr.width / 2), Math.round(y - spr.height));
+        // 死亡溶解：轻微上移 + 像素抖动
+        const dy = e.dead ? -e.deadT * 26 : 0;
+        const jx = e.dead ? (rng() - 0.5) * 3 : 0;
+        g.drawImage(spr, Math.round(x - spr.width / 2 + jx), Math.round(y - spr.height + dy));
         g.globalAlpha = 1;
       }
-      // 名字 + 血条
+      // 名字（居中）+ 血条（缓动）
       const spareable = e.pacified >= e.def.spareAt;
-      drawText(g, e.def.name, this.enemyX(i) - 30, this.enemyY(e) + 6, spareable ? PAL.yellow : PAL.ui, 14, true);
-      if (e.hpbarT > 0 && !e.def.noKill) {
+      g.font = `bold 14px "Sarasa Mono SC", "Zpix", monospace`;
+      const nameW = g.measureText(e.def.name).width;
+      drawText(g, e.def.name, this.enemyX(i) - nameW / 2, this.enemyY(e) + 6, spareable ? PAL.yellow : PAL.ui, 14, true);
+      if (e.hpbarT > 0 && !e.def.noKill && !e.dead) {
         const bw = 80;
+        const bx2 = this.enemyX(i) - bw / 2;
+        const by2 = this.enemyY(e) + 24;
+        g.fillStyle = 'rgba(0,0,0,0.6)';
+        g.fillRect(bx2 - 1, by2 - 1, bw + 2, 8);
         g.fillStyle = '#3a1013';
-        g.fillRect(this.enemyX(i) - bw / 2, this.enemyY(e) + 24, bw, 6);
+        g.fillRect(bx2, by2, bw, 6);
         g.fillStyle = PAL.hp;
-        g.fillRect(this.enemyX(i) - bw / 2, this.enemyY(e) + 24, bw * (e.hp / e.maxhp), 6);
+        g.fillRect(bx2, by2, bw * clamp(e.dispHp / e.maxhp, 0, 1), 6);
       }
     });
+
+    // 新斩特效
+    for (const s of this.slash) {
+      const p = s.t / 0.42;
+      const a = 1 - p;
+      g.save();
+      g.translate(s.x, s.y);
+      g.rotate(-0.6);
+      g.globalAlpha = a;
+      // 主斜线
+      const len = 70 + p * 40;
+      g.strokeStyle = s.crit ? PAL.yellow : '#ffffff';
+      g.lineWidth = 4 * a + 1;
+      g.beginPath();
+      g.moveTo(-len / 2, -len / 4); g.lineTo(len / 2, len / 4);
+      g.stroke();
+      // 副斜线
+      g.strokeStyle = s.crit ? '#ff7a86' : PAL.soul;
+      g.lineWidth = 2.5 * a + 1;
+      g.beginPath();
+      g.moveTo(-len / 2 + 10, -len / 4 - 12); g.lineTo(len / 2 - 14, len / 4 - 10);
+      g.stroke();
+      if (s.crit) {
+        g.fillStyle = PAL.yellow;
+        g.font = 'bold 18px "Sarasa Mono SC", monospace';
+        g.fillText('会心！', -20, -34 - p * 16);
+      }
+      g.restore();
+      g.globalAlpha = 1;
+    }
 
     // 目标选择光标
     if (this.phase === 'target') {
@@ -659,7 +759,10 @@ export class BattleScene implements Scene {
       }
     }
 
-    // 战斗箱
+    // 战斗箱（双层描边 + 微光）
+    g.strokeStyle = 'rgba(232,230,221,0.25)';
+    g.lineWidth = 6;
+    g.strokeRect(this.box.x - 2, this.box.y - 2, this.box.w + 4, this.box.h + 4);
     g.strokeStyle = PAL.ui;
     g.lineWidth = 3.5;
     g.strokeRect(this.box.x, this.box.y, this.box.w, this.box.h);
@@ -691,12 +794,16 @@ export class BattleScene implements Scene {
       }
     }
 
-    // 粒子 & 伤害数字
+    // 粒子 & 圆环 & 伤害数字
+    this.rings.draw(g);
     this.particles.draw(g);
     for (const d of this.dmgNums) {
       const a = 1 - d.t / 1.1;
       g.globalAlpha = a;
-      drawText(g, d.miss ? 'MISS' : String(d.v), d.x - 10, d.y - d.t * 30, PAL.danger, 20, true);
+      // 弹跳缩放
+      const pop = 1 + 0.6 * Math.exp(-d.t * 9);
+      const size = Math.round((d.crit ? 24 : 20) * pop);
+      drawText(g, d.miss ? 'MISS' : String(d.v), d.x - 10, d.y - d.t * 30 - (size - 20) / 2, d.crit ? PAL.yellow : PAL.danger, size, true);
       g.globalAlpha = 1;
     }
 
@@ -735,6 +842,19 @@ export class BattleScene implements Scene {
     if (this.phase === 'dead') this.drawDead(g);
 
     g.restore();
+
+    // 意志提升横幅
+    if (this.lvBanner) {
+      const a = Math.min(1, this.lvBanner.t / 0.4, (2.4 - this.lvBanner.t) / 0.3);
+      g.globalAlpha = clamp(a, 0, 1);
+      const txt = `◆ 意志提升 LV ${this.lvBanner.lv} —— 生命上限 +2 ◆`;
+      const tw = txt.length * 13;
+      drawPanel(g, W / 2 - tw / 2 - 14, 96, tw + 28, 30, { alpha: 0.85, border: PAL.suit, accent: PAL.suit });
+      drawText(g, txt, W / 2 - tw / 2, 104, PAL.yellow, 13, true);
+      g.globalAlpha = 1;
+    }
+
+    drawCRT(g, this.tAll);
   }
 
   private drawBoxText(g: CanvasRenderingContext2D) {
@@ -765,6 +885,12 @@ export class BattleScene implements Scene {
         }
         drawText(g, `${ITEMS[slot.id]?.name || slot.id} ×${slot.n}`, this.box.x + 40, y, PAL.ui, 15);
       });
+      // 当前选中道具的效果说明
+      const slot = G.items[this.listSel];
+      if (slot && ITEMS[slot.id]?.desc) {
+        const lines = wrapText(ITEMS[slot.id].desc, this.box.w - 60, 11);
+        drawText(g, lines[0] || '', this.box.x + 18, this.box.y + this.box.h - 22, PAL.uiDim, 11);
+      }
       return;
     } else if (this.phase === 'mercy') {
       const canFlee = this.cfg.opts?.canFlee !== false;
@@ -797,21 +923,37 @@ export class BattleScene implements Scene {
     // 目标板
     const bx = this.box.x + 20, bw = this.box.w - 40;
     const by = this.box.y + 24, bh = this.box.h - 48;
-    g.fillStyle = '#1a1e24';
+    g.fillStyle = '#161a20';
     g.fillRect(bx, by, bw, bh);
-    // 中心线区域
+    // 渐变精度区（越靠中心越亮）
     const cx = bx + bw / 2;
-    g.fillStyle = 'rgba(216,164,58,0.25)';
-    g.fillRect(cx - 14, by, 28, bh);
-    g.fillStyle = 'rgba(216,164,58,0.5)';
-    g.fillRect(cx - 3, by, 6, bh);
-    // 移动条
+    for (let i = 0; i < 5; i++) {
+      const wZone = [140, 90, 54, 30, 12][i];
+      const a = [0.06, 0.1, 0.16, 0.26, 0.42][i];
+      g.fillStyle = `rgba(216,164,58,${a})`;
+      g.fillRect(cx - wZone / 2, by, wZone, bh);
+    }
+    // 中心准星
+    g.fillStyle = 'rgba(255,217,61,0.75)';
+    g.fillRect(cx - 1.5, by, 3, bh);
+    g.fillStyle = 'rgba(232,230,221,0.5)';
+    g.fillRect(cx - 7, by + 2, 1, 4); g.fillRect(cx + 6, by + 2, 1, 4);
+    g.fillRect(cx - 7, by + bh - 6, 1, 4); g.fillRect(cx + 6, by + bh - 6, 1, 4);
+    // 移动条（拖尾）
     const px = bx + clamp(this.curAttack, 0, bw);
+    for (let i = 1; i <= 4; i++) {
+      const tx = px - i * 9;
+      if (tx < bx) break;
+      g.globalAlpha = 0.16 - i * 0.03;
+      g.fillStyle = PAL.soul;
+      g.fillRect(tx - 2, by - 4, 4, bh + 8);
+    }
+    g.globalAlpha = 1;
     g.fillStyle = '#fff';
     g.fillRect(px - 3, by - 6, 6, bh + 12);
     g.fillStyle = PAL.soul;
     g.fillRect(px - 2, by - 4, 4, bh + 8);
-    drawText(g, 'Z —— 停在中心！', this.box.x + 18, this.box.y + this.box.h - 26, PAL.uiDim, 12);
+    drawText(g, 'Z —— 停在中心！命中中心可会心', this.box.x + 18, this.box.y + this.box.h - 26, PAL.uiDim, 12);
   }
 
   private drawBullets(g: CanvasRenderingContext2D) {
@@ -921,23 +1063,37 @@ export class BattleScene implements Scene {
     // 状态行
     const y = 402;
     drawText(g, '皮特罗·威尔逊', 44, y, PAL.ui, 14, true);
-    drawText(g, `意志 LV ${1 + Math.floor(G.spares / 3)}`, 190, y, PAL.uiDim, 14);
-    drawText(g, `HP ${G.hp} / ${G.maxhp}`, 330, y, PAL.ui, 14, true);
-    // HP 条
+    const lv = 1 + Math.floor(G.spares / 3);
+    drawText(g, `意志 LV ${lv}`, 190, y, PAL.suit, 14, true);
+    drawText(g, `HP ${G.hp} / ${G.maxhp}`, 280, y, PAL.ui, 14, true);
+    // HP 条（带缓动发光）
     const hbW = 120;
+    const hpP = clamp(G.hp / G.maxhp, 0, 1);
+    g.fillStyle = 'rgba(0,0,0,0.55)';
+    g.fillRect(419, y + 2, hbW + 2, 12);
     g.fillStyle = '#3a1013';
     g.fillRect(420, y + 3, hbW, 10);
-    g.fillStyle = PAL.hp;
-    g.fillRect(420, y + 3, hbW * (G.hp / G.maxhp), 10);
+    const hpGrad = g.createLinearGradient(420, 0, 420 + hbW, 0);
+    hpGrad.addColorStop(0, '#8f6d1f');
+    hpGrad.addColorStop(1, PAL.hp);
+    g.fillStyle = hpGrad;
+    g.fillRect(420, y + 3, hbW * hpP, 10);
+    if (hpP < 0.3 && Math.floor(Date.now() / 200) % 2 === 0) {
+      g.globalAlpha = 0.5;
+      g.fillStyle = PAL.danger;
+      g.fillRect(420, y + 3, hbW * hpP, 10);
+      g.globalAlpha = 1;
+    }
     // 能量
     g.fillStyle = '#12303a';
-    g.fillRect(420, y + 16, hbW, 6);
+    g.fillRect(420, y + 17, hbW, 6);
     g.fillStyle = PAL.energy;
-    g.fillRect(420, y + 16, hbW * (G.energy / 100), 6);
+    g.fillRect(420, y + 17, hbW * (G.energy / 100), 6);
     drawText(g, '能量', 386, y + 13, PAL.uiDim, 11);
 
-    // 按钮
+    // 四大按钮
     const labels = ['战斗', '行动', '物品', '仁慈'];
+    const icons = ['◆', '≡', '▣', '♥'];
     const bw = 128, gap = 14;
     const total = labels.length * bw + (labels.length - 1) * gap;
     const x0 = (W - total) / 2;
@@ -945,17 +1101,27 @@ export class BattleScene implements Scene {
     labels.forEach((l, i) => {
       const bx = x0 + i * (bw + gap);
       const sel = this.phase === 'menu' && this.btnSel === i;
-      g.fillStyle = sel ? '#f0b429' : '#e8a13a';
+      // 底板
+      g.fillStyle = sel ? '#f0b429' : '#a67728';
       g.fillRect(bx, by, bw, 38);
-      g.fillStyle = '#05070a';
+      g.fillStyle = sel ? '#1a1408' : '#05070a';
       g.fillRect(bx + 3, by + 3, bw - 6, 32);
-      drawText(g, l, bx + bw / 2 - l.length * 9, by + 10, sel ? PAL.yellow : PAL.suit, 18, true);
+      // 选中光效
+      if (sel) {
+        g.globalAlpha = 0.25 + Math.sin(Date.now() / 160) * 0.12;
+        g.strokeStyle = PAL.yellow;
+        g.lineWidth = 2;
+        g.strokeRect(bx + 0.5, by + 0.5, bw - 1, 37);
+        g.globalAlpha = 1;
+      }
+      drawText(g, icons[i], bx + 16, by + 9, sel ? PAL.yellow : PAL.suit, 16, true);
+      drawText(g, l, bx + bw / 2 - l.length * 9 + 6, by + 10, sel ? PAL.yellow : PAL.suit, 18, true);
       if (sel) {
         const spr = SPR.heart;
-        if (spr) g.drawImage(spr, bx + 10, by + 12);
+        if (spr) g.drawImage(spr, bx + bw - 22, by + 13);
       }
     });
-    // 泡泡期间的对白也显示提示
+    // 弹幕期间的操作提示
     if (this.phase === 'enemyTurn' && this.bubble) {
       drawText(g, '方向键 移动灵魂 · Shift 排斥冲刺（-6能量）', 44, 468, PAL.uiDim, 12);
     }

@@ -99,15 +99,20 @@ export default function Home() {
     <main className="flex min-h-screen w-full flex-col items-center justify-start bg-[#04060a] text-zinc-200" onPointerDown={focusCanvas}>
       {/* 顶部信息条（全屏时隐藏） */}
       {!fs && (
-        <div className="hidden md:flex w-full max-w-4xl items-center justify-between px-4 pt-2 pb-1">
-          <span className="text-[13px] font-bold tracking-widest text-amber-500/90">
-            SCP-5000 · 绝对排斥
+        <div className="hidden md:flex w-full max-w-4xl items-center justify-between px-4 pt-2.5 pb-1.5">
+          <span className="flex items-center gap-2">
+            <span className="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500/80 shadow-[0_0_8px_rgba(245,158,11,0.6)]" />
+            <span className="text-[13px] font-bold tracking-[0.2em] text-amber-500/90">
+              SCP-5000 · 绝对排斥
+            </span>
+            <span className="text-[10px] tracking-widest text-zinc-600 border border-zinc-800 rounded px-1.5 py-px">WHY?</span>
           </span>
           <span className="flex items-center gap-3 text-[11px] text-zinc-500">
             <button
               className="px-2 py-0.5 rounded border border-zinc-700 hover:border-amber-600 hover:text-amber-400 transition-colors"
               onClick={() => setForceVk((v) => !v)}
             >{forceVk ? '关闭虚拟按键' : '虚拟按键'}</button>
+            <span className="text-zinc-600">|</span>
             <span>方向键/WASD 移动 · Z 互动 · Shift 认知过滤 · C 菜单 · F 全屏</span>
           </span>
         </div>
@@ -135,7 +140,7 @@ export default function Home() {
           />
           {/* 全屏按钮 */}
           <button
-            className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-md border border-zinc-700/80 bg-black/60 text-zinc-300 text-xs font-bold hover:border-amber-500 hover:text-amber-300 transition-colors backdrop-blur-sm"
+            className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-md border border-amber-900/60 bg-black/60 text-amber-500/80 text-xs font-bold hover:border-amber-500 hover:text-amber-300 transition-colors backdrop-blur-sm"
             onClick={toggleFs}
             title="全屏 (F)"
           >{fs ? '⤢ 退出全屏' : '⛶ 全屏'}</button>

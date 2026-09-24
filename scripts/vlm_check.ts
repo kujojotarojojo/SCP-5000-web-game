@@ -24,4 +24,5 @@ async function checkImage(path: string, prompt: string) {
 
 const target = process.argv[2];
 const prompt = process.argv[3] ?? '请描述这张游戏截图的内容与视觉质量，是否有明显的渲染错误、空白区域或布局问题？';
-await checkImage(target, prompt);
+async function main() { await checkImage(target, prompt); }
+main().catch((e) => { console.error(e.message); process.exit(1); });

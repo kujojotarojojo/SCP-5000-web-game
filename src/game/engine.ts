@@ -6,7 +6,7 @@
 import {
   Scene, EngineCtrl, Input, G, setG, resetG, newGame, PAL, W, H, drawText, clamp, rng,
   loadSave, hasAnySave, loadCfg, CFG, readMeta, writeMeta, Meta, saveCfg,
-  registerBlip, registerSfxHooks, Timer,
+  registerBlip, registerSfxHooks, Timer, drawPanel, drawRule, drawCRT,
 } from './core';
 import { initSprites, SPR, drawSprite } from './sprites';
 import { initTiles } from './tiles';
@@ -66,6 +66,12 @@ class TitleScene implements Scene {
   draw(g: CanvasRenderingContext2D) {
     g.fillStyle = '#020304';
     g.fillRect(0, 0, W, H);
+    // 地平线微光
+    const horizon = g.createLinearGradient(0, H * 0.55, 0, H);
+    horizon.addColorStop(0, 'rgba(216,164,58,0)');
+    horizon.addColorStop(1, 'rgba(216,164,58,0.05)');
+    g.fillStyle = horizon;
+    g.fillRect(0, 0, W, H);
     // 尘埃
     for (const d of this.dust) {
       g.globalAlpha = 0.25;
@@ -74,21 +80,28 @@ class TitleScene implements Scene {
     }
     g.globalAlpha = 1;
 
-    // 护具剪影
-    drawSprite(g, 'wilson_down_0', W / 2, 240, 0.9);
-    const glow = 0.25 + Math.sin(this.t * 2) * 0.1;
-    g.globalAlpha = glow;
-    const grd = g.createRadialGradient(W / 2, 180, 10, W / 2, 180, 160);
-    grd.addColorStop(0, 'rgba(216,164,58,0.5)');
-    grd.addColorStop(1, 'rgba(216,164,58,0)');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, W, H);
-    g.globalAlpha = 1;
+    // 护具剪影 + 呼吸光晕
+    const breathe = Math.sin(this.t * 1.6);
+    const spr = SPR['wilson_down_0'];
+    if (spr) {
+      const glow = 0.22 + breathe * 0.09;
+      const grd = g.createRadialGradient(W / 2, 230, 8, W / 2, 230, 150);
+      grd.addColorStop(0, `rgba(216,164,58,${0.5 * glow + 0.15})`);
+      grd.addColorStop(1, 'rgba(216,164,58,0)');
+      g.globalAlpha = 1;
+      g.fillStyle = grd;
+      g.fillRect(0, 0, W, H);
+      drawSprite(g, 'wilson_down_0', W / 2, 236 + breathe * 1.5, 0.92);
+    }
 
-    // 标题
-    drawText(g, 'SCP-5000', W / 2 - 105, 66, PAL.suit, 34, true);
-    drawText(g, '绝 对 排 斥', W / 2 - 87, 112, PAL.ui, 26, true);
-    drawText(g, 'WHY?', W / 2 - 30, 258, '#3a4148', 13);
+    // 标题（双层阴影 + 描边）
+    drawText(g, 'SCP-5000', W / 2 - 104, 62, '#3a2c10', 34, true);
+    drawText(g, 'SCP-5000', W / 2 - 105, 60, PAL.suit, 34, true);
+    drawText(g, '绝 对 排 斥', W / 2 - 87, 108, PAL.ui, 26, true);
+    // 副题装饰线
+    drawRule(g, W / 2 - 150, 146, 118, '#4a3b1c');
+    drawText(g, 'WHY?', W / 2 - 24, 158, '#3a4148', 13);
+    drawRule(g, W / 2 + 32, 146, 118, '#4a3b1c');
 
     // 通关徽记
     const meta = readMeta();
@@ -96,17 +109,23 @@ class TitleScene implements Scene {
     if (meta.trueEnd) badge = '◆ 真相 · 已抵达 ◆';
     else if (meta.endedA) badge = '◆ 结局A · 为什么 ◆';
     else if (meta.endedB) badge = '◆ 结局B · 寂静 ◆';
-    if (badge) drawText(g, badge, W / 2 - badge.length * 7, 292, PAL.cyan, 13);
+    if (badge) drawText(g, badge, W / 2 - badge.length * 6.5, 296, PAL.cyan, 13);
 
     // 菜单
     this.opts.forEach((o, i) => {
-      const y = 340 + i * 32;
-      if (i === this.sel) drawText(g, '❤', W / 2 - 100, y + 1, PAL.soul, 14);
-      drawText(g, o.label, W / 2 - 76, y, i === this.sel ? PAL.yellow : PAL.uiDim, 16, i === this.sel);
+      const y = 336 + i * 34;
+      const on = i === this.sel;
+      if (on) {
+        const wBox = o.label.length * 16 + 52;
+        drawPanel(g, W / 2 - wBox / 2, y - 6, wBox, 28, { alpha: 0.4, border: PAL.suit, accent: 'none' });
+        drawText(g, '❤', W / 2 - wBox / 2 + 10, y + 1, PAL.soul, 14);
+      }
+      drawText(g, o.label, W / 2 - o.label.length * 8 + (on ? 8 : 0), y, on ? PAL.yellow : PAL.uiDim, 16, on);
     });
 
     drawText(g, '基于 SCP Foundation 世界观 · 原作：Tanhony · CC BY-SA 3.0', 60, H - 38, '#3f4750', 10);
     drawText(g, '内容预警：暴力 · 存在恐怖 · 灭世叙事', 150, H - 22, '#3f4750', 10);
+    drawCRT(g, this.t);
   }
 }
 
@@ -124,31 +143,54 @@ class HelpScene implements Scene {
   draw(g: CanvasRenderingContext2D) {
     g.fillStyle = '#020304';
     g.fillRect(0, 0, W, H);
-    drawText(g, '操 作 说 明', W / 2 - 52, 30, PAL.suit, 20, true);
-    const lines: [string, string][] = [
-      ['方向键 / WASD', '移动 · 战斗中移动灵魂'],
-      ['Z / 回车 / 空格', '互动 · 对话 · 确认 · 攻击条停顿'],
-      ['X / Esc', '取消 · 关闭'],
-      ['C / Ctrl', '菜单（状态 / 物品 / 档案 / 系统）'],
-      ['按住 Shift', '认知过滤（隐身潜行，消耗能量）/ 战斗中：排斥冲刺'],
-      ['F', '全屏切换（画面更大更清楚）'],
-      ['', ''],
-      ['战斗', '战斗·行动·物品·仁慈。敌人可通过"行动"失去战意，'],
-      ['', '此时名字变黄，即可"仁慈→饶恕"。杀与不杀，都会被记住。'],
-      ['序章', '还没有护具时：没有武器，没有过滤。被看见就是死。'],
+    drawText(g, '操 作 说 明', W / 2 - 52, 26, PAL.suit, 20, true);
+    drawRule(g, W / 2 - 140, 54, 120, '#4a3b1c');
+    drawText(g, '按 X 返回', W / 2 - 36, H - 24, PAL.uiDim, 12);
+
+    // 按键胶囊
+    const key = (x: number, y: number, label: string) => {
+      const w = Math.max(34, label.length * 8 + 12);
+      g.fillStyle = '#1a2027';
+      g.fillRect(x, y, w, 18);
+      g.strokeStyle = '#3a434d';
+      g.lineWidth = 1;
+      g.strokeRect(x + 0.5, y + 0.5, w - 1, 17);
+      drawText(g, label, x + 6, y + 4, PAL.cyan, 11, true);
+      return w;
+    };
+    const rows: [string[], string][] = [
+      [['方向键', 'WASD'], '移动 · 战斗中移动灵魂'],
+      [['Z', '回车', '空格'], '互动 · 对话 · 确认 · 攻击条停顿'],
+      [['X', 'Esc'], '取消 · 关闭'],
+      [['C', 'Ctrl'], '菜单（状态 / 物品 / 档案 / 系统）'],
+      [['按住 Shift'], '认知过滤（隐身潜行，耗能量）/ 战斗中：排斥冲刺'],
+      [['F'], '全屏切换（画面更大更清楚）'],
+    ];
+    let y = 68;
+    for (const [keys, desc] of rows) {
+      let x = 46;
+      for (const k of keys) x += key(x, y, k) + 6;
+      drawText(g, desc, x + 8, y + 4, PAL.ui, 12);
+      y += 27;
+    }
+    drawRule(g, 46, y + 4, W - 92);
+    const notes: [string, string][] = [
+      ['战斗', '战斗·行动·物品·仁慈。用「行动」化解敌意，名字变黄后即可饶恕。'],
+      ['', '杀与不杀，都会被记住——饶恕会提升「意志」，生命上限随之增长。'],
+      ['序章', '没有护具时：没有武器，没有过滤。被看见就是死。'],
       ['插叙', '有些故事不属于威尔逊。轮到别人讲故事时，你自会知道。'],
-      ['存档', '发光的终端（记录点）：全回复 + 存档。'],
+      ['存档', '发光的终端（记录点）：全回复 + 存档 + 充满能量。'],
       ['能量/精神', '认知过滤与冲刺消耗能量；精神过低会产生幻觉。'],
       ['按键失灵？', '请把输入法切换为英文(EN)，或点击一次游戏画面，'],
-      ['', '或使用页面上的"虚拟按键"。'],
+      ['', '或使用页面上的「虚拟按键」。'],
     ];
-    let y = 60;
-    for (const [a, b] of lines) {
-      drawText(g, a, 46, y, PAL.cyan, 12, true);
-      drawText(g, b, 200, y, PAL.ui, 12);
-      y += 24;
+    y += 16;
+    for (const [a, b] of notes) {
+      if (a) drawText(g, a, 46, y, PAL.suit, 12, true);
+      drawText(g, b, 130, y, PAL.ui, 12);
+      y += 21;
     }
-    drawText(g, '按 X 返回', W / 2 - 36, H - 26, PAL.uiDim, 12);
+    drawCRT(g, this.t);
   }
 }
 
@@ -200,10 +242,12 @@ class GameOverScene implements Scene {
     if (this.t > 1.2) {
       const blink = Math.floor(this.t * 2) % 2 === 0;
       if (blink) {
-        drawText(g, 'Z —— 坚持（读取记录）', W / 2 - 100, 360, PAL.cyan, 14, true);
-        drawText(g, 'X —— 放弃（返回标题）', W / 2 - 100, 388, PAL.uiDim, 12);
+        drawPanel(g, W / 2 - 130, 348, 260, 56, { alpha: 0.55, border: '#2a3038', accent: 'none' });
+        drawText(g, 'Z —— 坚持（读取记录）', W / 2 - 100, 358, PAL.cyan, 14, true);
+        drawText(g, 'X —— 放弃（返回标题）', W / 2 - 100, 384, PAL.uiDim, 12);
       }
     }
+    drawCRT(g, this.t);
   }
 }
 
@@ -347,7 +391,7 @@ class EndingScene implements Scene {
         ['改编', '叙事生存 RPG · 传说之下式战斗'],
         ['', ''],
         ['程序 / 像素 / 音乐', '程序化生成（无外部素材）'],
-        ['引擎', 'Canvas 2D · WebAudio 芯片合成器'],
+        ['引擎', 'Canvas 2D · WebAudio 芯片合成器 v2'],
         ['', ''],
         ['皮特罗·威尔逊', '一个不存在的人'],
         ['以及屏幕前的你', '替他看看那个天空'],
@@ -377,6 +421,7 @@ class EndingScene implements Scene {
         drawText(g, '◆ 真相档案「为什么」已解锁 ◆', W / 2 - 110, 30, PAL.cyan, 12, true);
       }
     }
+    drawCRT(g, this.t);
   }
 }
 

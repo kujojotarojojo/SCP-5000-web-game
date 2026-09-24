@@ -80,12 +80,14 @@ export interface BattleEnemy {
   def: EnemyDef;
   hp: number;
   maxhp: number;
+  dispHp: number;        // 血条显示值（缓动）
   pacified: number;
   turn: number;
   mood: number;
   flash: number;
   shake: number;
   dead: boolean;
+  deadT: number;         // 死亡溶解计时
   spared: boolean;
   hpbarT: number;
 }
