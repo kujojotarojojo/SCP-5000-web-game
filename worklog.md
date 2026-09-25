@@ -101,3 +101,21 @@ Stage Summary:
 - 交付物：SCP-5000 传说之下式 RPG 第四轮优化版（预览面板可玩）
 - 用户八项反馈全部解决：①音量调节bug修复（菜单导航重构+滑条）②其他bug排查修复（档案溢出/折行/等）③配乐重制v2（立体声/混响/副低音/双段落16首全重写/环境音/平滑过渡）④界面精美化（标题/帮助/菜单/对话框/HUD全面翻新+CRT滤镜）⑤效果精致化（斩击/会心/死亡溶解/饶恕光环/命中停顿/圆环/粒子/投影/环境粒子）⑥机制合理化（遇敌预警+冷却/能量平衡/逃跑递增/意志LV成长/存档充能/ACT提示）⑦原设补充（1290/Ganzir/特外站点保留信息设定/职业名修正）⑧贴图优化（胸前指示灯/公路中线/水面4帧/金属墙细节）
 - 技术栈不变：Next.js 16 + TypeScript + Canvas 2D + WebAudio（仍为全程序化生成，无外部素材）
+
+---
+Task ID: 5
+Agent: Super Z (main agent)
+Task: 交付玩家通关攻略（用户反馈"我卡关了，给个攻略"，并确认前四轮修复状态）
+
+Work Log:
+- 核实前四轮全部交付：服务器 HTTP 200、游戏 16 模块完整（src/game/ 共 10784 行）
+- 通读游戏源码核实攻略准确性：story.ts（17+1档案全文/物品定义）、scripts.ts（812行全部剧本流程）、enemies.ts（8敌人数值与ACT顺序/7弹幕池）、battle.ts（会心/饶恕/意志LV机制）、overworld.ts（存档点全回复+15精神/充电桩26每秒/过滤10每秒）、maps1/2.ts（全部交互点与门流程）
+- 加载 docx 技能链（SKILL.md → create 路由 → design-system/common-rules/docx-js-core/toc 全文）并研读 postcheck 判定逻辑
+- 编写攻略生成脚本三件套（scripts/walkthrough/）：content1.js + content2.js（11章内容数据）、gen.js（R1封面配方+DM-1深青调+三节结构+目录+表格/列表渲染）、postfix.py（页码域后处理）
+- 产出《SCP-5000完全通关攻略.docx》：22页（封面+目录2页+正文19页），含键位表、三资源表、12项卡关速查表、8敌人数据表、18篇档案清单表、序章至终章逐步流程、双结局+真结局条件、11章生存技巧
+- 质量验证：add_toc_placeholders 44条目录条目注入成功；postfix 页码域（目录ROMAN/正文arabic）+空pgNumType清理；postcheck 9/9全过（0错误0警告）；LibreOffice转PDF后VLM视觉验证8页（封面/目录/正文/表格/结尾）全部PASS
+
+Stage Summary:
+- 交付物：/home/z/my-project/download/SCP-5000完全通关攻略.docx
+- 攻略与游戏实现逐行核对（开关3-1-2、密码0843、ACT顺序、不可杀Boss回合数、存档点数值、档案位置均来自源码）
+- 用户问题闭环：前四轮修复确认完成 + 卡关攻略交付
