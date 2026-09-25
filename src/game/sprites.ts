@@ -1628,6 +1628,748 @@ const PROP_BAR = [
 ];
 
 /* ============================================================
+ * 道具扩展包 A（荒野 / 公路 / 城镇 —— SCP-5000 旅途细节）
+ * ============================================================ */
+
+/* 仙人掌（柱状） */
+const PROP_CACTUS = [
+  '.......kk.......',
+  '......ktctk.....',
+  '.....kttcttk....',
+  'kkkk.ktcttk.....',
+  'kttctkttttk.....',
+  '.kttcttctk......',
+  '.ktttttctk......',
+  '..kttttttk......',
+  '..ktcttttk......',
+  '..ktctttttk.....',
+  '...kttttttk.....',
+  '...ktctttk......',
+  '...kttttk.......',
+  '...kttttk.......',
+  '..kkttttkkk.....',
+  '..kddddddk......',
+];
+/* 牛头骨 */
+const PROP_SKULL = [
+  '................',
+  '................',
+  '................',
+  '....kkkkkk......',
+  '...kWWWWWWk.....',
+  '..kWWkWWkWWk....',
+  '..kWWkWWkWWk....',
+  '..kWWWWWWWWk....',
+  '...kWWWWWWk.....',
+  '...kWkWWkWk.....',
+  '....kWWWWk......',
+  '.....kkkk.......',
+];
+/* 石堆（大） */
+const PROP_ROCKS = [
+  '................',
+  '................',
+  '....kkkk........',
+  '...kQQQQk.......',
+  '..kQQqQQQk..kk..',
+  '..kQQQqQQkkkQQk.',
+  '.kQQqQQQQkQQQqQk',
+  '.kQQQQQqQQkQqQQk',
+  'kkQQqQQQQQkQQQqk',
+  'kQqQQQQqQQQQqQQk',
+  'kQQQQQQqQQQQQQQk',
+  'kkqQqQqQQqQqQQqk',
+  '.kkkkkkkkkkkkkk.',
+];
+/* 弯道警示牌 */
+const PROP_SIGN = [
+  '.......kk.......',
+  '.......kYk......',
+  '.......kYk......',
+  '....kkkkkkkk....',
+  '...kyyyyyyyyk...',
+  '..kyykkkkkyyyk..',
+  '..kykkEEEEkyyyk.',
+  '..kykEEkkEEkyyk.',
+  '..kykEEkkEEkyyk.',
+  '..kykkEEEEkyyyk.',
+  '..kyykkkkkyyyk..',
+  '...kyyyyyyyyk...',
+  '....kkkkkkkk....',
+  '.......kYk......',
+  '......kYYk......',
+  '.....kkkkk......',
+];
+/* 褪色广告牌 */
+const PROP_BILLBOARD = [
+  'kkkkkkkkkkkkkkkk',
+  'kNNNNNNNNNNNNNNk',
+  'kNkkkkkkkkkkkkNk',
+  'kNkWWWWWWWWWWkNk',
+  'kNkWyyyyyyyyWkNk',
+  'kNkWykkkkkkyWkNk',
+  'kNkWykEEEkEyWkNk',
+  'kNkWykEEEkEyWkNk',
+  'kNkWykkkkkkyWkNk',
+  'kNkWyyyyyyyyWkNk',
+  'kNkWWWWWWWWWWkNk',
+  'kNkkkkkkkkkkkkNk',
+  'kNNNNNNNNNNNNNNk',
+  'kkkkkkkkkkkkkkkk',
+  '...kNNk..kNNk...',
+  '...kNNk..kNNk...',
+];
+/* 电线杆 */
+const PROP_POLE = [
+  '.....kkkk.......',
+  '.....kNNk..k....',
+  'kkkkkkNNkkkkk...',
+  '.....kNNk..k....',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '.....kNNk.......',
+  '....kNNNNk......',
+];
+/* 残骸肋骨 */
+const PROP_BONES = [
+  '................',
+  '................',
+  '................',
+  '.....k..k.......',
+  '....kWWkWWk.....',
+  '...kWkWWWkWk....',
+  '...kWkW.WkWk....',
+  '...kWkW.WkWk....',
+  '....kWkWkWk.....',
+  '.....kWWWk......',
+  '......kWk.......',
+  '.....kWWWk......',
+  '....kkkkkkk.....',
+];
+/* 交通锥 */
+const PROP_CONE = [
+  '................',
+  '................',
+  '......kEk.......',
+  '......kEk.......',
+  '.....kEWEk......',
+  '.....kEWEk......',
+  '....kEEWEEk.....',
+  '....kEWWWEk.....',
+  '...kEEEEEwEk....',
+  '...kwwwwwwwk....',
+  '..kkkkkkkkkkk...',
+];
+/* 混凝土隔离墩 */
+const PROP_BARRIER = [
+  '................',
+  '................',
+  '...kkkkkkkkkk...',
+  '..kSSSSSSSSSSk..',
+  '..kSlSSlSSlSSk..',
+  '..kSSSSSSSSSSk..',
+  '..kSlSSlSSlSSk..',
+  '..kSSSSSSSSSSk..',
+  '.kSSSSSSSSSSSSk.',
+  '.kqqqqqqqqqqqqk.',
+  '.kkkkkkkkkkkkkk.',
+];
+/* 里程碑 */
+const PROP_MILE = [
+  '................',
+  '................',
+  '....kkkkkk......',
+  '...kWWWWWWk.....',
+  '..kWWkkkkWWk....',
+  '..kWk66k66Wk....',
+  '..kWkkkkkkWk....',
+  '..kWWWWWWWWk....',
+  '...kWkkkWWk.....',
+  '...kWkNkWWk.....',
+  '...kWkkkWWk.....',
+  '...kWWWWWWk.....',
+  '....kkkkkk......',
+  '.....kNNk.......',
+];
+/* 落地电线（decal，不阻挡） */
+const PROP_WIRES = [
+  '................',
+  '................',
+  '................',
+  '..kk............',
+  '.kqqk....kkkk...',
+  '.kqqqkkkkqqqqkk.',
+  '..kqqqqqqqqqqqk.',
+  '...kkqqqqqkk....',
+  '.....kkkk.......',
+];
+/* 长椅 */
+const PROP_BENCH = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '.kkkkkkkkkkkkkk.',
+  '.kNNNNNNNNNNNNk.',
+  '.kNnNnNnNnNnNnk.',
+  '.kkkkkkkkkkkkkk.',
+  '..kNk......kNk..',
+  '..kNk......kNk..',
+  '..kNk......kNk..',
+  '.kkNkk....kkNkk.',
+];
+/* 邮筒 */
+const PROP_MAILBOX = [
+  '................',
+  '................',
+  '.....kkkkk......',
+  '...kkkEEEkkk....',
+  '..kEEEEEEEEEk...',
+  '..kEEEEEEEEEk...',
+  '..kEkkkkkkkEk...',
+  '..kEEEEEEEEEk...',
+  '..kEEEEEEEEEk...',
+  '..kEEEEEEEEEk...',
+  '..kEkkkkkkkEk...',
+  '..kEEEEEEEEEk...',
+  '..kEEEEEEEEEk...',
+  '..kEEEEEEEEEk...',
+  '..kkkkkkkkkkk...',
+  '...kqqqqqqqk....',
+];
+/* 垃圾桶 */
+const PROP_TRASH = [
+  '................',
+  '................',
+  '...kkkkkkkkk....',
+  '...kqssssqk.....',
+  '...ksssssqk.....',
+  '...ksSsSsqk.....',
+  '...ksssssqk.....',
+  '...kqsSssqk.....',
+  '...ksssssqk.....',
+  '...kssqsSsk.....',
+  '...ksssssqk.....',
+  '...kssqsSqk.....',
+  '...kqssssqk.....',
+  '...kqqqqqqk.....',
+  '....kkkkkk......',
+];
+/* 倾倒的购物车 */
+const PROP_CART = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '......kk..kk..kk',
+  '.....ksskksskks.',
+  'kkkkkkssssssskss',
+  'ksssssssssssssks',
+  '.kssskssskssskss',
+  '..kk.kkk.kkk.kk.',
+  '..k...k...k.....',
+  '..kk.kk..kk.....',
+];
+/* 公交站牌 */
+const PROP_BUSSTOP = [
+  '.....kkkkk......',
+  '....kyyyyyk.....',
+  '...kywEEwyk.....',
+  '...kyEEEEyk.....',
+  '...kywEEwyk.....',
+  '....kyyyyyk.....',
+  '.....kkkkk......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.......kk.......',
+  '.....kkkkkk.....',
+];
+/* 散落报纸（decal） */
+const PROP_NEWS = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '...wwwww........',
+  '..wWkWkWww.wwwww',
+  '..wWkWkWkwwwWkWk',
+  '..wwwwwwwwwWkWkW',
+  '..wWkWkWkwwwwwww',
+  '...wwwwwwwwwWkWk',
+  '..........wwwwww',
+];
+/* 路灯（两帧：坏灯闪烁） */
+const PROP_LAMP_0 = [
+  '.......kk.......',
+  '......kqqk......',
+  '.....kqllqk.....',
+  '.....kqlqk......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kqqqk......',
+  '....kkkkkkk.....',
+];
+const PROP_LAMP_1 = [
+  '.......kk.......',
+  '......kqqk......',
+  '.....kq..qk.....',
+  '.....kq.qk......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kqqqk......',
+  '....kkkkkkk.....',
+];
+/* 破旗（两帧飘动） */
+const PROP_FLAG_0 = [
+  '.kk.............',
+  '.kNk............',
+  '.kNk.kkkkkkkk...',
+  '.kNkkEEEEEEEEEk.',
+  '.kNkkEwEEwEEEk..',
+  '.kNkkEEEEEEk....',
+  '.kNkkEwEEwEEk...',
+  '.kNk.kEEEEEk....',
+  '.kNk..kkkkkk....',
+  '.kNk............',
+  '.kNk............',
+  '.kNk............',
+  '.kNk............',
+  'kkkk............',
+];
+const PROP_FLAG_1 = [
+  '.kk.............',
+  '.kNk............',
+  '.kNk..kkkkkkk...',
+  '.kNk.kEEEEEEEEk.',
+  '.kNkkEEwEEwEEEk.',
+  '.kNkkkEEEEEEk...',
+  '.kNkkEwEEwEEk...',
+  '.kNk.kEEEEEk....',
+  '.kNk..kkkkkk....',
+  '.kNk............',
+  '.kNk............',
+  '.kNk............',
+  '.kNk............',
+  'kkkk............',
+];
+/* 风滚草（两帧滚动） */
+const PROP_TUMBLE_0 = [
+  '................',
+  '................',
+  '....kk..kk......',
+  '...kNNkkNNk.....',
+  '..kNnNNnNNnk....',
+  '..kNNnNNnNNk....',
+  '.kNnNNnNNnNNk...',
+  '.kNNnNNnNNnNk...',
+  '.kNnNNnNNnNNk...',
+  '..kNNnNNnNNk....',
+  '..kNnNNnNNnk....',
+  '...kNNkkNNk.....',
+  '....kk..kk......',
+];
+const PROP_TUMBLE_1 = [
+  '................',
+  '................',
+  '...kk....kk.....',
+  '..kNNk..kNNk....',
+  '.kNnNNkkNNnNk...',
+  '.kNNnNNNNnNNk...',
+  '..kNnNNnNNNk....',
+  '.kNNnNNnNNnNk...',
+  '.kNnNNnNNnNNk...',
+  '..kNNnNNnNNk....',
+  '...kNNnNNNk.....',
+  '....kNNNNk......',
+  '.....kkkk.......',
+];
+/* 乌鸦（两帧飞行剪影） */
+const PROP_CROW_0 = [
+  '................',
+  '................',
+  '................',
+  'kk...........kk.',
+  '.kkk.......kkk..',
+  '..kkkk...kkkk...',
+  '...kkkkkkkkk....',
+  '....kkkkkkk.....',
+  '.....kkkkk......',
+  '......kEk.......',
+  '.....kEEk.......',
+  '......kk........',
+];
+const PROP_CROW_1 = [
+  '................',
+  '................',
+  '.....kkkkk......',
+  '...kkkkkkkkk....',
+  '..kkkk...kkkk...',
+  '.kkk.......kkk..',
+  'kk...........kk.',
+  '......kkk.......',
+  '.....kEkk.......',
+  '......kEk.......',
+  '.....kEEk.......',
+  '......kk........',
+];
+
+/* ============================================================
+ * 道具扩展包 B（设施 / 海岸 / 隧道 / 卖场 —— SCP 基金会细节）
+ * ============================================================ */
+
+/* 服务器机柜（两帧：LED 闪烁） */
+const PROP_SERVER_0 = [
+  'kkkkkkkkkkkkkkkk',
+  'kqqqqqqqqqqqqqqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqkccckckckcckqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqksssssssssskqk',
+  'kqkssksskssksskq',
+  'kqkkkkkkkkkkkkqk',
+  'kqkcckckckcccckq',
+  'kqkkkkkkkkkkkkqk',
+  'kqksssssssssskqk',
+  'kqkssksskssksskq',
+  'kqkkkkkkkkkkkkqk',
+  'kqkckckcccckckqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqqqqqqqqqqqqqqk',
+  'kkkkkkkkkkkkkkkk',
+];
+const PROP_SERVER_1 = [
+  'kkkkkkkkkkkkkkkk',
+  'kqqqqqqqqqqqqqqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqkcckckckccckqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqksssssssssskqk',
+  'kqkssksskssksskq',
+  'kqkkkkkkkkkkkkqk',
+  'kqkcckckckcckcqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqksssssssssskqk',
+  'kqkssksskssksskq',
+  'kqkkkkkkkkkkkkqk',
+  'kqkckckckcccckqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqqqqqqqqqqqqqqk',
+  'kkkkkkkkkkkkkkkk',
+];
+/* 计算机终端（两帧：光标闪烁） */
+const PROP_TERM_0 = [
+  '...kkkkkkkkkk...',
+  '..kqqqqqqqqqqk..',
+  '..kqkkkkkkkkqk..',
+  '..kqkcccccccqk..',
+  '..kqkcCCCCCcqk..',
+  '..kqkcCkkkCcqk..',
+  '..kqkcCcCCccqk..',
+  '..kqkccccccCqk..',
+  '..kqkCCcccccqk..',
+  '..kqkkkkkkkkqk..',
+  '..kqqqqqqqqqqk..',
+  '...kkkkkkkkkk...',
+  '.....kqqqqk.....',
+  '.....kqqqqk.....',
+  '....kqqqqqqk....',
+  '...kkkkkkkkkk...',
+];
+const PROP_TERM_1 = [
+  '...kkkkkkkkkk...',
+  '..kqqqqqqqqqqk..',
+  '..kqkkkkkkkkqk..',
+  '..kqkcccccccqk..',
+  '..kqkcCCCCCcqk..',
+  '..kqkcCkkkCcqk..',
+  '..kqkcCcCCccqk..',
+  '..kqkccccccCqk..',
+  '..kqkCCccccwcqk.',
+  '..kqkkkkkkkkqk..',
+  '..kqqqqqqqqqqk..',
+  '...kkkkkkkkkk...',
+  '.....kqqqqk.....',
+  '.....kqqqqk.....',
+  '....kqqqqqqk....',
+  '...kkkkkkkkkk...',
+];
+/* 监控摄像头（两帧：转头） */
+const PROP_CAM_0 = [
+  '................',
+  '....kkkkk.......',
+  '...kqqqqqk......',
+  '..kqqkkqqqk.....',
+  '..kqqkcqkqk.....',
+  '..kqqkkqqqkkkkk.',
+  '...kqkcqkqqqqqk.',
+  '...kqqkkqqqkqk..',
+  '....kqqqqqqkkk..',
+  '.....kkkkk......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kqqqk......',
+  '....kkkkkkk.....',
+];
+const PROP_CAM_1 = [
+  '................',
+  '......kkkkk.....',
+  '.....kqqqqqk....',
+  '.....kqqkkqqk...',
+  '.....kqqkcqkk...',
+  'kkkkkkqkkqqqk...',
+  'kqqqqqqkcqkqk...',
+  '..kqkqkkqqqk....',
+  '..kkkqqqqqqk....',
+  '.....kkkkk......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kqqqk......',
+  '....kkkkkkk.....',
+];
+/* 灭火器箱 */
+const PROP_EXTING = [
+  '...kkkkkkkkk....',
+  '..kwwwwwwwwwk...',
+  '..kwwEEEEEwwk...',
+  '..kwEkwwwkEwk...',
+  '..kwEkwEwkEwk...',
+  '..kwEkwEwkEwk...',
+  '..kwEkkkwkEwk...',
+  '..kwEwwwwkEwk...',
+  '..kwEEEEEEEwk...',
+  '..kwwwwwwwwwk...',
+  '..kwkkkkkkkwk...',
+  '..kwwwwwwwwwk...',
+  '..kwwwwwwwwwk...',
+  '...kkkkkkkkk....',
+];
+/* 墙面警示海报 */
+const PROP_POSTER = [
+  '..kkkkkkkkkk....',
+  '..kwwwwwwwwk....',
+  '..kwkkkkkwk.....',
+  '..kwkEEEkwkk....',
+  '..kwkEEEkwkwk...',
+  '..kwkkkkkwkwk...',
+  '..kwwwwwwwwkwk..',
+  '..kwwEEwwwwkwk..',
+  '..kwwEEwwwwkk...',
+  '..kwwwwwwwwk....',
+  '..kwkkwkkwwk....',
+  '..kwwwwwwwwk....',
+  '..kkkkkkkkkk....',
+];
+/* 横向管线束 */
+const PROP_PIPEH = [
+  '................',
+  '................',
+  'kkkkkkkkkkkkkkkk',
+  'kqqqqqqqqqqqqqqk',
+  'kqkqkqkqkqkqkqqk',
+  'kkkkkkkkkkkkkkkk',
+  'kSSSSSSSSSSSSSSk',
+  'kSkSkSkSkSkSkSSk',
+  'kkkkkkkkkkkkkkkk',
+  'kqqqqqqqqqqqqqqk',
+  'kqqkqqkqqkqqkqqk',
+  'kkkkkkkkkkkkkkkk',
+];
+/* 阀门轮 */
+const PROP_VALVE = [
+  '................',
+  '....kkkkkkk.....',
+  '...kqkSSSqk.....',
+  '...kkkSSkkk.....',
+  'kkkkkSSSkkkkkk..',
+  'kSSSSkSkSSSSSk..',
+  'kkkkkkSkSSkkk...',
+  '.....kSSSkk.....',
+  '.....kSkSkk.....',
+  'kkkkkkSkSSkkkk..',
+  'kSSSSkSSSSSSSk..',
+  'kkkkkSSSkkkkkk..',
+  '...kkkSkkkk.....',
+  '...kqkSSkqk.....',
+  '....kkkkkkk.....',
+];
+/* 故障灯（两帧：电火花） */
+const PROP_SPARK_0 = [
+  '................',
+  '.....kkkkk......',
+  '.....klllk......',
+  '.....klllk......',
+  '....klllllk.....',
+  '.....klllk......',
+  '.....klllk......',
+  '.....kkkkk......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kkkkk......',
+];
+const PROP_SPARK_1 = [
+  '..x.............',
+  '...x.xkkkkx.....',
+  '..x..klllk......',
+  '.....klllk..x...',
+  '....klllllk.....',
+  '.....klllk......',
+  '.....klllk.x....',
+  '.....kkkkk......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kkkkk......',
+];
+/* 浮标（海岸） */
+const PROP_BUOY = [
+  '................',
+  '................',
+  '......kkk.......',
+  '.....kEEEk......',
+  '....kEEEEEk.....',
+  '....kWkEkWk.....',
+  '....kEEEEEk.....',
+  '...kEWWWWWEk....',
+  '...kEWWWWWEk....',
+  '....kEEEEEk.....',
+  '.....kEEEk......',
+  '....~kEEk~......',
+];
+/* 应急电话亭（隧道） */
+const PROP_PAYPHONE = [
+  '....kkkkkkkk....',
+  '...kyyyyyyyyk...',
+  '...kywwwwwwyk...',
+  '...kywkkkkwyk...',
+  '...kywkcwckwyk..',
+  '...kywkcwckwyk..',
+  '...kywkkkkwyk...',
+  '...kywcwwcwyk...',
+  '...kywkcwkwk....',
+  '...kywkkkkwyk...',
+  '...kywcccwwyk...',
+  '...kywwwwwwyk...',
+  '...kyyyyyyyyk...',
+  '...kkkkkkkkkk...',
+];
+/* 卖场货架 */
+const PROP_SHELF = [
+  'kkkkkkkkkkkkkkkk',
+  'kqnnnnnnnnnnnnqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqnEEkwwkEEknkqk',
+  'kqnnnnnnnnnnnnqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqnwwkEEkwwknnqk',
+  'kqnnnnnnnnnnnnqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqnEEkNNkEEknkqk',
+  'kqnnnnnnnnnnnnqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqnNNkwwkNNknkqk',
+  'kqqqqqqqqqqqqqqk',
+  'kkkkkkkkkkkkkkkk',
+];
+/* 冷柜（发光） */
+const PROP_FREEZER = [
+  'kkkkkkkkkkkkkkkk',
+  'kqqqqqqqqqqqqqqk',
+  'kqkkkkkkkkkkkkqk',
+  'kqkAAAAAAAAAAqk.',
+  'kqkAkkkkkkkkAqk.',
+  'kqkAkwwwwwwkAqk.',
+  'kqkAkwwwwwwkAqk.',
+  'kqkAkwwwwwwkAqk.',
+  'kqkAkwwwwwwkAqk.',
+  'kqkAkkkkkkkkAqk.',
+  'kqkAAAAAAAAAAqk.',
+  'kqkkkkkkkkkkkkqk',
+  'kqkAAkAAkAAkAAqk',
+  'kqqqqqqqqqqqqqqk',
+  'kkkkkkkkkkkkkkkk',
+];
+/* 收银台 */
+const PROP_CHECKOUT = [
+  '................',
+  '................',
+  'kkkkkkkkkkkkkkkk',
+  'kSSSSSSSSSSSSSSk',
+  'kSSkkSSSSkkSSSSk',
+  'kSSkkSSSSkkSSSSk',
+  'kSSSSSSSSSSSSSSk',
+  'kSSSSSSSSSSSSSSk',
+  'kkkkkkkkkkkkkkkk',
+  'kqqqqqqqqqqqqqqk',
+  'kqqkkqqqqqkkqqqk',
+  'kqqkkqqqqqkkqqqk',
+  'kqqqqqqqqqqqqqqk',
+  'kkkkkkkkkkkkkkkk',
+];
+/* 广播喇叭 */
+const PROP_PA = [
+  '................',
+  '....kkk.........',
+  '...ksssk..kkkk..',
+  '..kssssskkssssk.',
+  '..ksSSssksssSk..',
+  '..ksSSssksssSk..',
+  '..kssssskkssssk.',
+  '...ksssk..kkkk..',
+  '....kkk.........',
+  '.....kqk........',
+  '.....kqk........',
+  '....kkkkk.......',
+];
+
+/* ============================================================
  * 注册表
  * ============================================================ */
 
@@ -1759,15 +2501,68 @@ export function initSprites() {
   add('p_vending', PROP_VENDING);
   add('p_pipe', PROP_PIPE);
   add('p_stand', PROP_STAND);
+  // ---- 扩展包 A：荒野 / 公路 / 城镇 ----
+  add('p_cactus', PROP_CACTUS);
+  add('p_skull', PROP_SKULL);
+  add('p_rockS', PROP_ROCKS);
+  add('p_sign', PROP_SIGN);
+  add('p_billboard', PROP_BILLBOARD);
+  add('p_pole', PROP_POLE);
+  add('p_bones', PROP_BONES);
+  add('p_cone', PROP_CONE);
+  add('p_barrier', PROP_BARRIER);
+  add('p_mile', PROP_MILE);
+  add('p_wires', PROP_WIRES);
+  add('p_bench', PROP_BENCH);
+  add('p_mailbox', PROP_MAILBOX);
+  add('p_trash', PROP_TRASH);
+  add('p_cart', PROP_CART);
+  add('p_busstop', PROP_BUSSTOP);
+  add('p_news', PROP_NEWS);
+  add('p_lamp_0', PROP_LAMP_0);
+  add('p_lamp_1', PROP_LAMP_1);
+  add('p_flag_0', PROP_FLAG_0);
+  add('p_flag_1', PROP_FLAG_1);
+  add('p_tumble_0', PROP_TUMBLE_0);
+  add('p_tumble_1', PROP_TUMBLE_1);
+  add('p_crow_0', PROP_CROW_0);
+  add('p_crow_1', PROP_CROW_1);
+  // ---- 扩展包 B：设施 / 海岸 / 隧道 / 卖场 ----
+  add('p_server_0', PROP_SERVER_0);
+  add('p_server_1', PROP_SERVER_1);
+  add('p_terminal_0', PROP_TERM_0);
+  add('p_terminal_1', PROP_TERM_1);
+  add('p_camera_0', PROP_CAM_0);
+  add('p_camera_1', PROP_CAM_1);
+  add('p_exting', PROP_EXTING);
+  add('p_poster', PROP_POSTER);
+  add('p_pipeH', PROP_PIPEH);
+  add('p_valve', PROP_VALVE);
+  add('p_spark_0', PROP_SPARK_0);
+  add('p_spark_1', PROP_SPARK_1);
+  add('p_buoy', PROP_BUOY);
+  add('p_payphone', PROP_PAYPHONE);
+  add('p_shelf', PROP_SHELF);
+  add('p_freezer', PROP_FREEZER);
+  add('p_checkout', PROP_CHECKOUT);
+  add('p_pa', PROP_PA);
 }
 
-/** 绘制精灵（锚点：底部中心） */
+/** 绘制精灵（锚点：底部中心；flip=水平翻转） */
 export function drawSprite(
-  g: CanvasRenderingContext2D, key: string, x: number, y: number, alpha = 1,
+  g: CanvasRenderingContext2D, key: string, x: number, y: number, alpha = 1, flip = false,
 ) {
   const s = SPR[key];
   if (!s) return;
   if (alpha < 1) g.globalAlpha = alpha;
-  g.drawImage(s, Math.round(x - s.width / 2), Math.round(y - s.height));
+  if (flip) {
+    g.save();
+    g.translate(Math.round(x), 0);
+    g.scale(-1, 1);
+    g.drawImage(s, Math.round(s.width / 2), Math.round(y - s.height));
+    g.restore();
+  } else {
+    g.drawImage(s, Math.round(x - s.width / 2), Math.round(y - s.height));
+  }
   g.globalAlpha = 1;
 }

@@ -126,6 +126,8 @@ export class OverworldScene implements Scene {
   particles = new Particles();
   rings = new Rings();
   ambMotes: { x: number; y: number; vx: number; vy: number; ph: number }[] = [];
+  /* 环境生物（0乌鸦 1风滚草）—— 让世界活起来 */
+  ambLife: { kind: number; x: number; y: number; vx: number; vy: number; ph: number; life: number }[] = [];
   encSteps = 0;
   encCd = 0;                       // 战后遇敌冷却
   encounterPending = 0;            // 遭遇预警动画
@@ -141,8 +143,13 @@ export class OverworldScene implements Scene {
   /* 剧情模式自动行走 */
   storyIdx = 0;
   storyActCd = 0;
-  private sidestepDir: [number, number] | null = null;
-  private sidestepT = 0;
+  /* 剧情模式寻路（BFS 路径 + 平滑跟随） */
+  private storyPath: { x: number; y: number }[] | null = null;
+  private storyPathIdx = 0;
+  private storyGoalKey = '';
+  private storyWantDir = 'down';
+  private storyDirT = 0;
+  private storyPauseT = 0;
 
   constructor(private ctrl: EngineCtrl, mapId: string, tx: number, ty: number, dir: Dir = 'down', bootScript?: string) {
     this.loadMap(mapId, tx, ty, dir, true);
@@ -196,6 +203,23 @@ export class OverworldScene implements Scene {
         vy: indoor ? (rng() - 0.5) * 4 : (rng() - 0.5) * 8,
         ph: rng() * 7,
       });
+    }
+    // 环境生物：室外地图生成（荒漠=风滚草+乌鸦；其它室外=乌鸦）
+    this.ambLife = [];
+    if (!indoor) {
+      const desert = /desert|wild/.test(this.mapId);
+      const n = desert ? 3 : 2;
+      for (let i = 0; i < n; i++) {
+        const crow = desert ? i < 2 : true;
+        this.ambLife.push({
+          kind: crow ? 0 : 1,
+          x: rng() * mw, y: crow ? rng() * mh * 0.7 + 30 : rng() * mh,
+          vx: crow ? 34 + rng() * 26 : (rng() < 0.5 ? -1 : 1) * (26 + rng() * 20),
+          vy: crow ? (rng() - 0.5) * 8 : 0,
+          ph: rng() * 7,
+          life: 4 + rng() * 6,
+        });
+      }
     }
     if (!silent) autoSave();
     // onEnter 剧本
@@ -353,8 +377,9 @@ export class OverworldScene implements Scene {
         this.onStep();
       }
     } else {
-      this.animT = 0;
       if (isStory()) this.storyWalk(dt);
+      // 仅在真正静止时重置行走动画（修复：剧情模式曾每帧清零导致滑行无步态）
+      if (!this.moving) this.animT = 0;
     }
     // 面向切换（不移动时）
     if (!this.moving) {
@@ -386,6 +411,8 @@ export class OverworldScene implements Scene {
 
     // 实体更新
     this.updateEntities(dt);
+    // 环境生物
+    this.updateAmbLife(dt);
 
     // 触发器
     this.checkTriggers();
@@ -409,8 +436,8 @@ export class OverworldScene implements Scene {
 
     const tx = step.x * TILE + TILE / 2;
     const ty = step.y * TILE + TILE - 8;
-    const ddx = tx - this.px, ddy = ty - this.py;
-    const d = Math.hypot(ddx, ddy);
+    let ddx = tx - this.px, ddy = ty - this.py;
+    let d = Math.hypot(ddx, ddy);
 
     if (d < 9) {
       if (step.act === 'interact' && step.actX !== undefined && step.actY !== undefined) {
@@ -431,72 +458,112 @@ export class OverworldScene implements Scene {
       return;
     }
 
-    // 寻路：主轴 → 副轴 → 绕行承诺（垂直绕障/后撤脱困）
-    const spd = 94;
-    const mx = Math.abs(ddx) > 3 ? Math.sign(ddx) : 0;
-    const my = Math.abs(ddy) > 3 ? Math.sign(ddy) : 0;
-
-    const tryMove = (ux: number, uy: number): boolean => {
-      if (!ux && !uy) return false;
-      const nx = this.px + ux * spd * dt;
-      const ny = this.py + uy * spd * dt;
-      if (!this.canWalk(nx, ny)) return false;
-      this.px = nx;
-      this.py = ny;
-      this.dir = ux > 0 ? 'right' : ux < 0 ? 'left' : uy > 0 ? 'down' : 'up';
-      this.moving = true;
-      this.animT += dt * 7;
-      this.stepT += dt;
-      if (this.stepT > 0.26) {
-        this.stepT = 0;
-        this.onStep();
-      }
-      return true;
-    };
-
-    if (this.sidestepT > 0 && this.sidestepDir) {
-      // 绕行承诺期内：每帧先重试主轴（一旦畅通立即结束绕行，避免越过路口）
-      this.sidestepT -= dt;
-      const xf = Math.abs(ddx) >= Math.abs(ddy);
-      const primOk = xf ? tryMove(mx, 0) : tryMove(0, my);
-      if (primOk) { this.sidestepT = 0; return; }
-      if (!tryMove(this.sidestepDir[0], this.sidestepDir[1])) {
-        this.sidestepDir = [-this.sidestepDir[1], -this.sidestepDir[0]];
-        if (!tryMove(this.sidestepDir[0], this.sidestepDir[1])) {
-          this.sidestepDir = [-this.sidestepDir[0], -this.sidestepDir[1]];
-          tryMove(this.sidestepDir[0], this.sidestepDir[1]);
-        }
+    /* ---- BFS 寻路：直线可达直接走；受阻则计算网格路径 ---- */
+    const curTx = Math.round((this.px - TILE / 2) / TILE);
+    const curTy = Math.round((this.py - TILE + 8) / TILE);
+    const goalKey = step.x + ',' + step.y;
+    if (this.storyGoalKey !== goalKey || !this.storyPath) {
+      this.storyGoalKey = goalKey;
+      this.storyPath = this.bfsPath(curTx, curTy, step.x, step.y);
+      this.storyPathIdx = 0;
+    }
+    // 当前跟随目标：路径节点或路点本身
+    let tgtX = tx, tgtY = ty;
+    if (this.storyPath && this.storyPathIdx < this.storyPath.length) {
+      tgtX = this.storyPath[this.storyPathIdx].x;
+      tgtY = this.storyPath[this.storyPathIdx].y;
+    }
+    ddx = tgtX - this.px; ddy = tgtY - this.py;
+    d = Math.hypot(ddx, ddy);
+    if (d < 2.5) {
+      // 到达一个路径节点 → 前进到下一个（下一帧继续，避免帧内跳变）
+      if (this.storyPath && this.storyPathIdx < this.storyPath.length) {
+        this.storyPathIdx++;
       }
       return;
     }
 
-    // 贪心：距离主导轴优先（避免固定先横后纵导致越过门洞/通道口）
-    const xFirst = Math.abs(ddx) >= Math.abs(ddy);
-    const primary = xFirst ? tryMove(mx, 0) : tryMove(0, my);
-    if (!primary) {
-      const secondary = xFirst ? tryMove(0, my) : tryMove(mx, 0);
-      if (!secondary) {
-        // 主副轴全堵：垂直绕行。优先选朝向目标的一侧，承诺 0.8 秒（短承诺防过冲）
-        const preferS = my <= 0;
-        const perps: [number, number][] = mx !== 0
-          ? (preferS ? [[0, -1], [0, 1]] : [[0, 1], [0, -1]])
-          : (mx <= 0 ? [[-1, 0], [1, 0]] : [[1, 0], [-1, 0]]);
-        let picked: [number, number] | null = null;
-        for (const p of perps) {
-          if (this.canWalk(this.px + p[0] * spd * dt, this.py + p[1] * spd * dt)) { picked = p; break; }
-        }
-        if (!picked) {
-          // 垂直也堵（如 NPC 大碰撞盒贴脸）：后撤脱困 0.6 秒
-          picked = [-mx || 1, 0];
-          if (mx === 0) picked = [0, -my || 1];
-          this.sidestepT = 0.6;
-        } else {
-          this.sidestepT = 0.8;
-        }
-        this.sidestepDir = picked;
-        tryMove(picked[0], picked[1]);
+    // 直角转弯小停顿（拟人节奏：急转前先顿半步）
+    if (this.storyPauseT > 0) { this.storyPauseT -= dt; return; }
+
+    const spd = 96;
+    const vx = ddx / d, vy = ddy / d;
+    // 面向（滞回 0.08s 防抖；横竖转换且在移动中 → 停 0.12s 再转）
+    let wantDir = this.dir;
+    if (Math.abs(vx) > Math.abs(vy) * 1.2) wantDir = vx > 0 ? 'right' : 'left';
+    else if (Math.abs(vy) > Math.abs(vx) * 1.2) wantDir = vy > 0 ? 'down' : 'up';
+    if (wantDir !== this.storyWantDir) {
+      const horizNow = this.storyWantDir === 'left' || this.storyWantDir === 'right';
+      const horizWant = wantDir === 'left' || wantDir === 'right';
+      if (horizNow !== horizWant && this.moving) this.storyPauseT = 0.12;
+      this.storyWantDir = wantDir;
+      this.storyDirT = 0;
+    } else {
+      this.storyDirT += dt;
+    }
+    if (this.storyDirT > 0.08) this.dir = wantDir;
+
+    // 平滑移动（缓入缓出：接近目标时减速）
+    const ease = clamp(d / 18, 0.35, 1);
+    const mv = Math.min(spd * ease * dt, d);
+    this.px += vx * mv;
+    this.py += vy * mv;
+    this.moving = true;
+    this.animT += dt * 6.5;
+    this.stepT += dt;
+    if (this.stepT > 0.26) {
+      this.stepT = 0;
+      this.onStep();
+    }
+  }
+
+  /** BFS 网格寻路（返回像素坐标路径，不含起点；不可达返回 null） */
+  private bfsPath(sx: number, sy: number, gx: number, gy: number): { x: number; y: number }[] | null {
+    const rows = this.map.rows.length;
+    const cols = Math.max(...this.map.rows.map((r) => r.length));
+    if (gx < 0 || gy < 0 || gy >= rows || gx >= cols) return null;
+    if (sx === gx && sy === gy) return [];
+    const ok = (tx: number, ty: number): boolean => {
+      if (tx < 0 || ty < 0 || ty >= rows) return false;
+      const row = this.map.rows[ty];
+      if (tx >= row.length) return false;
+      const l = this.map.legend[row[tx]];
+      if (l && l.solid) return false;
+      // 像素级校验（涵盖 NPC/实体碰撞盒）
+      return this.canWalk(tx * TILE + TILE / 2, ty * TILE + TILE - 8);
+    };
+    if (!ok(gx, gy)) return null;
+    const start = sy * cols + sx, goal = gy * cols + gx;
+    const prev = new Map<number, number>();
+    const seen = new Set<number>([start]);
+    const q: number[] = [start];
+    let found = false;
+    while (q.length) {
+      const cur = q.shift()!;
+      if (cur === goal) { found = true; break; }
+      const cx = cur % cols, cy = Math.floor(cur / cols);
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [ddx, ddy] of dirs) {
+        const nx = cx + ddx, ny = cy + ddy;
+        const key = ny * cols + nx;
+        if (seen.has(key) || !ok(nx, ny)) continue;
+        seen.add(key);
+        prev.set(key, cur);
+        q.push(key);
       }
     }
+    if (!found) return null;
+    const path: { x: number; y: number }[] = [];
+    let cur = goal;
+    while (cur !== start) {
+      const cx = cur % cols, cy = Math.floor(cur / cols);
+      path.push({ x: cx * TILE + TILE / 2, y: cy * TILE + TILE - 8 });
+      const p = prev.get(cur);
+      if (p === undefined) return null;
+      cur = p;
+    }
+    path.reverse();
+    return path;
   }
 
   /* 每走一步 */
@@ -1043,6 +1110,182 @@ export class OverworldScene implements Scene {
     if (this.menuHook) this.menuHook();
   }
 
+  /* ================= 环境生物（乌鸦/风滚草） ================= */
+
+  private updateAmbLife(dt: number) {
+    const mw = this.map.rows[0].length * TILE + 80;
+    const mh = this.map.rows.length * TILE;
+    for (const a of this.ambLife) {
+      a.ph += dt;
+      a.life -= dt;
+      if (a.kind === 0) {
+        // 乌鸦：直线飞 + 正弦起伏；出界重生
+        a.x += a.vx * dt;
+        a.y += Math.sin(a.ph * 2.2) * 12 * dt;
+        if (a.x < -60 || a.x > mw || a.life <= 0) {
+          a.x = a.vx > 0 ? -40 : mw - 20;
+          a.y = 40 + rng() * (mh * 0.6);
+          a.vx = (a.vx > 0 ? 1 : -1) * (34 + rng() * 26);
+          a.life = 8 + rng() * 8;
+        }
+      } else {
+        // 风滚草：滚动 + 弹跳，撞墙反弹
+        a.x += a.vx * dt;
+        const bounce = Math.abs(Math.sin(a.ph * 5)) * 4;
+        a.y += Math.sin(a.ph * 5) * 10 * dt;
+        if (this.solidAt(Math.floor((a.x + Math.sign(a.vx) * 10) / TILE), Math.floor(a.y / TILE))) {
+          a.vx = -a.vx;
+          a.life = Math.min(a.life, 1.2);
+        }
+        void bounce;
+        if (a.x < -40 || a.x > mw || a.life <= 0) {
+          a.x = a.vx > 0 ? -30 : mw - 10;
+          a.y = 60 + rng() * (mh - 120);
+          a.vx = (a.vx > 0 ? 1 : -1) * (26 + rng() * 20);
+          a.life = 9 + rng() * 9;
+        }
+      }
+    }
+  }
+
+  private drawAmbLife(g: CanvasRenderingContext2D, draws: { y: number; fn: () => void }[]) {
+    for (const a of this.ambLife) {
+      const dx = a.x, dy = a.y;
+      if (a.kind === 0) {
+        const frame = Math.floor(a.ph * 6) % 2;
+        draws.push({
+          y: dy - 10,
+          fn: () => {
+            g.globalAlpha = 0.28;
+            drawShadow(g, dx, dy + 26, 5);
+            g.globalAlpha = 1;
+            drawSprite(g, 'p_crow_' + frame, dx, dy, 0.92, a.vx < 0);
+          },
+        });
+      } else {
+        const frame = Math.floor(a.ph * 9) % 2;
+        const rot = Math.floor(a.ph * 9) % 4;
+        draws.push({
+          y: dy,
+          fn: () => {
+            drawShadow(g, dx, dy, 6);
+            drawSprite(g, 'p_tumble_' + frame, dx, dy, 0.95, rot >= 2);
+          },
+        });
+      }
+    }
+  }
+
+  /* ================= 确定性贴纸装饰 ================= */
+
+  /** 稳定哈希（同格子每帧结果一致） */
+  private tileHash(tx: number, ty: number, salt: number): number {
+    let h = (tx * 374761393 + ty * 668265263 + salt * 1274126177) | 0;
+    h = (h ^ (h >> 13)) * 1103515245 | 0;
+    return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+  }
+
+  private drawDecals(g: CanvasRenderingContext2D, t0x: number, t0y: number, t1x: number, t1y: number) {
+    for (let ty = t0y; ty <= t1y; ty++) {
+      for (let tx = t0x; tx <= t1x; tx++) {
+        if (ty < 0 || ty >= this.map.rows.length) continue;
+        const row = this.map.rows[ty];
+        if (tx < 0 || tx >= row.length) continue;
+        const ch = row[tx];
+        const l = this.map.legend[ch];
+        if (!l) continue;
+        const px = tx * TILE, py = ty * TILE;
+        const h1 = this.tileHash(tx, ty, 1);
+
+        // ── 城市墙：窗格（部分亮灯） ──
+        if (l.tile === 'cityWall' && l.solid) {
+          if (h1 < 0.55) {
+            const lit = this.tileHash(tx, ty, 2) < 0.18;
+            const wxf = px + 6 + Math.floor(this.tileHash(tx, ty, 3) * 3) * 8;
+            const wyf = py + 6;
+            g.fillStyle = lit ? 'rgba(216,164,58,0.75)' : '#0d1116';
+            g.fillRect(wxf, wyf, 5, 7);
+            g.fillStyle = lit ? 'rgba(240,207,122,0.5)' : '#141a20';
+            g.fillRect(wxf + 1, wyf + 1, 3, 2);
+            if (h1 < 0.28) {
+              g.fillStyle = lit ? 'rgba(216,164,58,0.75)' : '#0d1116';
+              g.fillRect(wxf + 10, wyf, 5, 7);
+            }
+          }
+          continue;
+        }
+        // 其它实体墙不撒贴纸
+        if (l.solid || l.prop) continue;
+
+        // ── 地面贴纸（按地形类型撒不同细节） ──
+        const t = l.tile || '';
+        if (t === 'grass' || t === 'grassTall') {
+          if (h1 < 0.1) {                       // 小石子
+            g.fillStyle = '#5a5f58';
+            g.fillRect(px + 8 + Math.floor(h1 * 160) % 16, py + 10 + Math.floor(h1 * 700) % 14, 2, 2);
+            g.fillStyle = '#6e746a';
+            g.fillRect(px + 9 + Math.floor(h1 * 160) % 16, py + 9 + Math.floor(h1 * 700) % 14, 1, 1);
+          } else if (h1 > 0.94) {               // 蘑菇点
+            g.fillStyle = '#8a7a5a';
+            g.fillRect(px + 12, py + 18, 2, 2);
+            g.fillStyle = '#a89878';
+            g.fillRect(px + 12, py + 17, 2, 1);
+          }
+        } else if (t === 'sand' || t === 'dirt') {
+          if (h1 < 0.14) {                      // 沙砾/骨片
+            g.fillStyle = '#6a5f4a';
+            g.fillRect(px + 6 + Math.floor(h1 * 300) % 20, py + 8 + Math.floor(h1 * 900) % 16, 2, 1);
+            g.fillStyle = '#7d7258';
+            g.fillRect(px + 8 + Math.floor(h1 * 300) % 18, py + 12 + Math.floor(h1 * 900) % 12, 1, 1);
+          } else if (h1 > 0.965) {              // 裂纹
+            g.fillStyle = 'rgba(0,0,0,0.25)';
+            g.fillRect(px + 8, py + 12, 10, 1);
+            g.fillRect(px + 17, py + 13, 1, 6);
+            g.fillRect(px + 10, py + 8, 1, 4);
+          }
+        } else if (t === 'road' || t === 'asphalt') {
+          if (h1 < 0.09) {                      // 沥青裂纹
+            g.fillStyle = 'rgba(0,0,0,0.3)';
+            g.fillRect(px + 10, py + 10, 8, 1);
+            g.fillRect(px + 17, py + 11, 1, 7);
+          } else if (h1 > 0.93) {               // 落叶/纸屑
+            g.fillStyle = '#6b5a3c';
+            g.fillRect(px + 9, py + 16, 3, 2);
+            g.fillStyle = '#5a4c34';
+            g.fillRect(px + 12, py + 18, 2, 1);
+          }
+        } else if (t === 'sidewalk') {
+          if (h1 < 0.07) {                      // 口香糖渍
+            g.fillStyle = 'rgba(20,20,20,0.4)';
+            g.fillRect(px + 10 + Math.floor(h1 * 500) % 10, py + 10 + Math.floor(h1 * 500) % 10, 2, 2);
+          }
+        } else if (t === 'metal' || t === 'metalAlt' || t === 'labFloor' || t === 'coreFloor') {
+          if (h1 < 0.07) {                      // 螺栓/污渍
+            g.fillStyle = 'rgba(0,0,0,0.35)';
+            g.fillRect(px + 7 + Math.floor(h1 * 400) % 18, py + 7 + Math.floor(h1 * 400) % 18, 3, 2);
+          } else if (h1 > 0.95) {               // 掉落螺栓
+            g.fillStyle = '#59636e';
+            g.fillRect(px + 12, py + 14, 2, 2);
+            g.fillStyle = '#77828d';
+            g.fillRect(px + 12, py + 14, 1, 1);
+          }
+        } else if (t === 'cafeFloor' || t === 'kitchen' || t === 'plank') {
+          if (h1 < 0.08) {                      // 水渍/食物残渣
+            g.fillStyle = 'rgba(40,36,28,0.45)';
+            g.fillRect(px + 8 + Math.floor(h1 * 300) % 14, py + 9 + Math.floor(h1 * 300) % 14, 3, 2);
+          }
+        } else if (t === 'grate') {
+          // 已有格栅纹理
+        } else if (t === 'rubble') {
+          if (h1 < 0.2) {                       // 碎玻璃反光
+            g.fillStyle = 'rgba(200,220,235,0.5)';
+            g.fillRect(px + 9 + Math.floor(h1 * 200) % 12, py + 11 + Math.floor(h1 * 200) % 10, 2, 1);
+          }
+        }
+      }
+    }
+  }
+
   /* ================= 相机 ================= */
 
   private updateCam(snap: boolean) {
@@ -1092,6 +1335,9 @@ export class OverworldScene implements Scene {
       }
     }
 
+    // ---- 确定性贴纸装饰（按格子哈希撒细节，免地图数据） ----
+    this.drawDecals(g, t0x, t0y, t1x, t1y);
+
     // 墙体投影（下方是地板的实体墙投下软阴影）
     const shImg = shadowImg();
     for (let ty = t0y; ty <= t1y; ty++) {
@@ -1138,7 +1384,12 @@ export class OverworldScene implements Scene {
         if (l.doorFlag && G.flags[l.doorFlag]) continue;   // 门已开
         if (l.doorKey && G.flags[`dk_${this.mapId}_${tx}_${ty}`]) continue;
         if (propKey && SPR[propKey]) {
-          const key = propKey;
+          let key = propKey;
+          // 动画道具：存在 _1 帧则自动切换（p_lamp → p_lamp_0/1；p_fire_0 → p_fire_0/1）
+          if (SPR[key + '_1']) key += '_' + (Math.floor(this.time * 3.2) % 2);
+          else if (key.endsWith('_0') && SPR[key.slice(0, -2) + '_1']) {
+            key = key.slice(0, -2) + '_' + (Math.floor(this.time * 3.2) % 2);
+          }
           const dx = tx * TILE + TILE / 2, dy = ty * TILE + TILE;
           // 055 节点光晕
           if (key === 'p_case') {
@@ -1175,15 +1426,35 @@ export class OverworldScene implements Scene {
       if (n.hideIf && G.flags[n.hideIf]) continue;
       if (n.showIf && !G.flags[n.showIf]) continue;
       const dx = n.x * TILE + TILE / 2, dy = n.y * TILE + TILE;
-      const bob = Math.sin(this.time * 2 + n.x) * 1.5;
+      // 说话时加快弹跳；平时缓慢呼吸 + 随机环顾（左右转身）
+      const talking = this.dialog.active && this.dialog.who === n.name;
+      const bob = talking
+        ? Math.sin(this.time * 11 + n.x) * 1.8
+        : Math.sin(this.time * 2 + n.x) * 1.5;
+      const lookSeed = Math.floor(this.time * 0.35 + n.x * 3.1);
+      const lookAround = !talking && (lookSeed % 7 === 0);
+      const flip = lookAround && (Math.floor(lookSeed / 7) % 2 === 0);
       draws.push({
         y: dy,
         fn: () => {
           drawShadow(g, dx, dy - 2);
-          drawSprite(g, n.sprite, dx, dy + bob);
+          drawSprite(g, n.sprite, dx, dy + bob, 1, flip);
+          if (talking) {
+            // 对话气泡点点
+            const a = 0.5 + Math.sin(this.time * 6) * 0.3;
+            g.globalAlpha = a;
+            g.fillStyle = PAL.ui;
+            for (let b = 0; b < 3; b++) {
+              g.fillRect(dx + 6 + b * 4, dy - 46 - Math.sin(this.time * 4 + b) * 2, 2, 2);
+            }
+            g.globalAlpha = 1;
+          }
         },
       });
     }
+
+    // 环境生物（乌鸦/风滚草，参与 y 排序）
+    this.drawAmbLife(g, draws);
 
     // 实体
     for (const e of this.entities) {
@@ -1220,7 +1491,10 @@ export class OverworldScene implements Scene {
     const prefix = G.flags.suited ? 'wilson' : 'wilsonciv';
     const pkey = `${prefix}_${this.dir}_${pframe}`;
     const alpha = this.filtering ? 0.45 : 1;
-    const idleBob = this.moving ? 0 : Math.sin(this.time * 2.2) * 0.8;
+    // 行走弹跳（与步频同相）+ 站立呼吸
+    const idleBob = this.moving
+      ? -Math.abs(Math.sin(this.time * 9.5)) * 1.5
+      : Math.sin(this.time * 2.2) * 0.8;
     draws.push({
       y: this.py,
       fn: () => {

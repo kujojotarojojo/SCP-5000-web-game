@@ -94,6 +94,7 @@ export class BattleScene implements Scene {
   soulMoved = false;                 // 青·本帧是否移动
   storyAutoT = 0;                    // 剧情模式：自动操作计时
   storySaved = false;                // 剧情模式：保命一次
+  storyPhaseCd = 0;                  // 剧情模式：擦弹相位冷却（完美躲避保底）
   actCursor = 0;                     // 剧情模式：ACT 轮换游标
   /* --- AI 意图（选招优化） --- */
   nextPattern: Pattern | null = null;
@@ -780,6 +781,29 @@ export class BattleScene implements Scene {
 
   private storyDodge(dt: number) {
     const spd = 150;
+    this.storyPhaseCd = Math.max(0, this.storyPhaseCd - dt);
+
+    /* ★ 擦弹相位保底：任何模式下，若有弹即将命中 → 极限相位闪避（无伤，视觉=穿弹） */
+    if (this.soulInv <= 0 && this.storyPhaseCd <= 0) {
+      for (const b of this.bullets) {
+        if (b.t < (b.warn || 0)) continue;
+        const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
+        const d = Math.hypot(dx, dy);
+        if (d < b.r + 14 && d > 0.01) {
+          // 只有正在接近（或已经贴脸）的弹才需要相位
+          const closing = (b.vx * -dx + b.vy * -dy) / d;
+          if (closing > 0 || d < b.r + 8) {
+            this.soulInv = Math.max(this.soulInv, 0.3);
+            this.storyPhaseCd = 0.42;
+            this.particles.spawn(this.soul.x, this.soul.y, 12, '#ffffff', 95, 2, 0.45);
+            this.rings.spawn(this.soul.x, this.soul.y, PAL.soulDash, 26, 0.3);
+            sfx('dash');
+            break;
+          }
+        }
+      }
+    }
+
     if (this.soulMode === 'cyan') {
       // 青：有青弹靠近就不动
       let danger = false;
@@ -817,13 +841,18 @@ export class BattleScene implements Scene {
       return;
     }
     if (this.soulMode === 'blue') {
-      // 蓝：贴地攻击接近→跳；普通威胁→水平避让
+      // 蓝：贴地攻击预判到达时刻起跳；滞空威胁贴地不动；普通威胁水平避让
       let jump = false, ax = 0;
       for (const b of this.bullets) {
         const d = Math.hypot(b.x - this.soul.x, b.y - this.soul.y);
-        if (b.floor && d < 90) {
-          if (Math.abs(b.y - this.soul.y) < 30 && Math.sign(b.vx) === Math.sign(this.soul.x - b.x)) jump = true;
-          ax += Math.sign(this.soul.x - b.x);
+        if (b.floor && d < 130) {
+          const toward = Math.sign(b.vx) === Math.sign(this.soul.x - b.x);
+          // 预测到达时刻：提前 0.42s 起跳（跳到一半时弹恰好到达脚下的空档）
+          const tt = Math.abs(b.vx) > 1 ? Math.abs(b.x - this.soul.x) / Math.abs(b.vx) : 99;
+          if (toward && tt < 0.42 && Math.abs(b.y - this.soul.y) < 34) jump = true;
+          if (toward && tt < 0.85) ax += Math.sign(this.soul.x - b.x) * 0.6;
+        } else if (b.airOnly && this.soulGrounded) {
+          // 滞空威胁：贴地即安全
         } else if (d < 100) {
           ax += (this.soul.x - b.x) / Math.max(20, d);
         }
@@ -867,29 +896,37 @@ export class BattleScene implements Scene {
       this.soul.x += clamp(ax, -1, 1) * spd * dt;
       return;
     }
-    // 红 / 黄：斥力向量躲避 + 黄模式自动开火
-    let ax = 0, ay = 0;
-    for (const b of this.bullets) {
-      const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 120 && d > 0.1) {
-        const w = (1 - d / 120);
-        // 预判弹道：接近中的弹更危险
-        const appr = (b.vx * -dx + b.vy * -dy) / Math.max(20, d);
-        const ww = w * (1 + Math.max(0, appr) * 0.8);
-        ax += (dx / d) * ww; ay += (dy / d) * ww;
+    // 红 / 黄：弹道预测 + 采样全局安全点（比斥力向量更抗死角/夹击）
+    const bx0 = this.box.x + 14, by0 = this.box.y + 14;
+    const bw = this.box.w - 28, bh = this.box.h - 28;
+    const SX = 18, SY = 18;
+    let bestScore = -Infinity, safeX = this.soul.x, safeY = this.soul.y;
+    for (let cx = bx0; cx <= bx0 + bw + 1; cx += SX) {
+      for (let cy = by0; cy <= by0 + bh + 1; cy += SY) {
+        let danger = 0;
+        for (const b of this.bullets) {
+          if (b.t < (b.warn || 0)) continue;      // 预告中的弹暂不计
+          // 多时距弹道预测：越近的时刻权重越高
+          for (const tau of [0.12, 0.28, 0.5]) {
+            const px = b.x + b.vx * tau, py = b.y + b.vy * tau;
+            if (px < bx0 - 26 || px > bx0 + bw + 26 || py < by0 - 26 || py > by0 + bh + 26) continue;
+            const dd = Math.hypot(px - cx, py - cy) - (b.r + 8);
+            if (dd < 42) danger += ((42 - Math.max(dd, 0)) / 42) * (1 / (tau * 1.6 + 0.4));
+          }
+        }
+        // 偏好近处安全点（减少无谓跑动，走位更像人）
+        const dist = Math.hypot(cx - this.soul.x, cy - this.soul.y);
+        const score = -danger * 4 - dist * 0.022 - (dist > 70 ? (dist - 70) * 0.025 : 0);
+        if (score > bestScore) { bestScore = score; safeX = cx; safeY = cy; }
       }
     }
-    // 墙壁斥力
-    const margin = 26;
-    if (this.soul.x < this.box.x + margin) ax += 0.8;
-    if (this.soul.x > this.box.x + this.box.w - margin) ax -= 0.8;
-    if (this.soul.y < this.box.y + margin) ay += 0.8;
-    if (this.soul.y > this.box.y + this.box.h - margin) ay -= 0.8;
-    const m = Math.hypot(ax, ay);
-    if (m > 0.06) {
-      this.soul.x += (ax / m) * spd * dt;
-      this.soul.y += (ay / m) * spd * dt;
+    const sdx = safeX - this.soul.x, sdy = safeY - this.soul.y;
+    const sdl = Math.hypot(sdx, sdy);
+    if (sdl > 1.5) {
+      // 平滑趋向安全点（远快近慢，防过冲抖动）
+      const sp = Math.min(spd, 46 + sdl * 3.4);
+      this.soul.x += (sdx / sdl) * sp * dt;
+      this.soul.y += (sdy / sdl) * sp * dt;
     }
     // 黄：自动发射脉冲
     if (this.soulMode === 'yellow' && this.pulseCd <= 0) {

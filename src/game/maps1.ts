@@ -29,6 +29,22 @@ const wildRows = (() => {
   }
   // 物资
   g[2][3] = 'K'; g[12][36] = 'B';
+  // 公路沿途细节：电线杆/里程桩/仙人掌/骨骸/路牌/广告牌/锥/落线/破旗
+  // （避开 y=9 主走廊与触发区 x18-21/y5-10、x30-34/y9-11）
+  const wildProps: [string, number, number][] = [
+    ['P', 5, 7], ['P', 11, 11], ['P', 23, 7], ['P', 29, 11], ['P', 35, 6],
+    ['m', 8, 10], ['m', 27, 8],
+    ['C', 3, 12], ['C', 15, 5], ['C', 33, 4], ['C', 37, 13],
+    ['b', 12, 13], ['b', 26, 12], ['b', 32, 3],
+    ['i', 20, 12], ['i', 36, 5],
+    ['A', 2, 5],
+    ['c', 28, 10], ['c', 31, 12],
+    ['w', 10, 8], ['w', 24, 10],
+    ['f', 14, 12],
+  ];
+  for (const [pc, px, py] of wildProps) {
+    if (g[py] && g[py][px] !== '#') g[py][px] = pc;
+  }
   // 东西向走廊清障（门在 (0,9) 与 (39,9)）
   for (let x = 1; x < 39; x++) {
     if (g[9][x] === 'T') g[9][x] = 'g';
@@ -72,6 +88,21 @@ const gwRows = (() => {
   g[4][27] = 'B'; g[3][30] = 'K';
   // 街景
   g[13][8] = 'T'; g[13][27] = 'T'; g[1][18] = 'T';
+  // 城镇细节：路灯/长椅/邮筒/垃圾桶/购物车/公交站/报纸
+  // （避开剧情路线：y7-y10 的 x7-22、x28-34 走廊与建筑内部）
+  const gwProps: [string, number, number][] = [
+    ['L', 5, 7], ['L', 24, 7], ['L', 30, 7],
+    ['L', 8, 12], ['L', 14, 12], ['L', 20, 12], ['L', 26, 12], ['L', 32, 12],
+    ['h', 10, 13], ['h', 22, 13],
+    ['o', 3, 7],
+    ['t', 12, 7], ['t', 26, 12],
+    ['u', 33, 13],
+    ['Q', 3, 12],
+    ['n', 15, 9], ['n', 23, 8], ['n', 9, 13],
+  ];
+  for (const [pc, px, py] of gwProps) {
+    if (g[py] && g[py][px] !== '#') g[py][px] = pc;
+  }
   return g.map((r) => r.join(''));
 })();
 
@@ -148,16 +179,20 @@ export const MAPS_A: Record<string, MapDef> = {
       'b': { tile: 'metal', prop: 'p_blood' },
       'R': { tile: 'metal', prop: 'p_rubble' },
       'P': { prop: 'p_pipe', solid: true },
+      'E': { prop: 'p_exting', solid: true },
+      's': { prop: 'p_poster', solid: true },
+      'W': { prop: 'p_valve', solid: true },
+      'k': { prop: 'p_spark', solid: true },
     },
     rows: [
       '####################################',
-      '#..P....L....P.......P.....L....P..#',
+      '#..P....L....P.......Pk....L....P..#',
       '#..................................#',
       '#..b..........R........R........b..#',
       '#..................................#',
       '#....,,,,.....,,,,......,,,,.......#',
       '#..................................#',
-      '#....K.......R..........R......K...#',
+      '#.E..K..s....R......W...R......K...#',
       '####################################',
     ],
     entities: [
@@ -229,17 +264,22 @@ export const MAPS_A: Record<string, MapDef> = {
       'E': { prop: 'p_console', solid: true, interact: 'doc:doc_evac' },
       'C': { prop: 'p_charger', solid: true, interact: 'charge' },
       'b': { tile: 'labFloor', prop: 'p_blood' },
+      'T': { prop: 'p_terminal', solid: true },
+      'k': { prop: 'p_spark', solid: true },
+      'A': { prop: 'p_camera', solid: true },
+      'W': { prop: 'p_valve', solid: true },
+      's': { prop: 'p_poster', solid: true },
     },
     rows: [
       '######################################',
-      '#....b.......E.......................#',
+      '#T...b.......E...................k.A.#',
       '#####..........................C...###',
       '#####..............................###',
       '#####..............................###',
       '#....................................#',
       '#####..............................###',
       '#####..........................b...###',
-      '#..............b..........E..........#',
+      '#E.............b....W.....E.........s#',
       '######################################',
     ],
     entities: [
@@ -321,6 +361,15 @@ export const MAPS_A: Record<string, MapDef> = {
       'T': { tile: 'grass', prop: 'p_deadtree', solid: true },
       'K': { tile: 'dirt', prop: 'p_crate', solid: true, interact: 'item:food' },
       'B': { tile: 'dirt', prop: 'p_barrel', solid: true, interact: 'item:battery' },
+      'P': { tile: 'grass', prop: 'p_pole', solid: true },
+      'm': { tile: 'grass', prop: 'p_mile', solid: true },
+      'C': { tile: 'grass', prop: 'p_cactus', solid: true },
+      'b': { tile: 'grass', prop: 'p_bones' },
+      'i': { tile: 'grass', prop: 'p_sign', solid: true },
+      'A': { tile: 'grass', prop: 'p_billboard', solid: true },
+      'c': { tile: 'grass', prop: 'p_cone', solid: true },
+      'w': { tile: 'grass', prop: 'p_wires' },
+      'f': { tile: 'grass', prop: 'p_flag_0', solid: true },
     },
     enc: { rate: 0.11, pool: 'wild' },
     rows: wildRows,
@@ -350,6 +399,13 @@ export const MAPS_A: Record<string, MapDef> = {
       'M': { prop: 'p_console', solid: true, interact: 'doc:doc_journal1' },
       'K': { tile: 'dirt', prop: 'p_crate', solid: true, interact: 'item:ration' },
       'B': { tile: 'dirt', prop: 'p_barrel', solid: true, interact: 'item:battery' },
+      'L': { tile: 'sidewalk', prop: 'p_lamp', solid: true },
+      'h': { tile: 'grass', prop: 'p_bench', solid: true },
+      'o': { tile: 'sidewalk', prop: 'p_mailbox', solid: true },
+      't': { tile: 'sidewalk', prop: 'p_trash', solid: true },
+      'u': { tile: 'grass', prop: 'p_cart' },
+      'Q': { tile: 'sidewalk', prop: 'p_busstop', solid: true },
+      'n': { tile: 'road', prop: 'p_news' },
     },
     enc: { rate: 0.09, pool: 'town' },
     npcs: [

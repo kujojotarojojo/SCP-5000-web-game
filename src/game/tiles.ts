@@ -482,18 +482,25 @@ export function initTiles() {
   };
   TILES.voidT = {
     fps: 2,
-    cv: mk((g, r) => {
+    cv: mk((g, r, f) => {
       g.fillStyle = '#05070a';
       g.fillRect(0, 0, 32, 32);
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 6; i++) {
         if (r() < 0.55) {
           g.fillStyle = r() < 0.3 ? '#8fb8c8' : r() < 0.6 ? '#3a4a56' : '#5a7a86';
           g.fillRect(Math.floor(r() * 32), Math.floor(r() * 32), 1, 1);
         }
       }
+      // 星光呼吸：偶数帧局部提亮（星图闪烁感）
+      if (f === 1) {
+        g.fillStyle = 'rgba(160,200,215,0.5)';
+        for (let i = 0; i < 3; i++) {
+          if (r() < 0.5) g.fillRect(Math.floor(r() * 32), Math.floor(r() * 32), 1, 1);
+        }
+      }
       // 空间涟漪
       if (r() < 0.3) {
-        g.strokeStyle = 'rgba(90,140,160,0.15)';
+        g.strokeStyle = f === 0 ? 'rgba(90,140,160,0.15)' : 'rgba(120,170,190,0.22)';
         g.beginPath(); g.arc(Math.floor(r() * 32), Math.floor(r() * 32), 3 + r() * 4, 0, 7); g.stroke();
       }
     }, 2),

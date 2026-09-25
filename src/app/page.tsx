@@ -32,7 +32,9 @@ export default function Home() {
       let availW: number, availH: number;
       if (inFs) {
         availW = window.innerWidth - 8;
-        availH = window.innerHeight - 8;
+        // 桌面端全屏：底部保留按键说明条高度（修复全屏时说明被吞）
+        const strip = touch ? 8 : 40;
+        availH = window.innerHeight - strip;
       } else {
         const pad = touch ? 200 : 16;
         availW = window.innerWidth - 12;
@@ -145,6 +147,15 @@ export default function Home() {
             title="全屏 (F)"
           >{fs ? '⤢ 退出全屏' : '⛶ 全屏'}</button>
         </div>
+
+        {/* 全屏内的底部按键说明条（纤细半透明，置于全屏容器内才可见；桌面端） */}
+        {fs && (
+          <div className="absolute bottom-0 inset-x-0 z-40 hidden md:flex items-center justify-center gap-4 pb-1.5 pointer-events-none bg-gradient-to-t from-black/70 to-transparent">
+            <span className="text-[11px] text-zinc-400/90 tracking-wide">
+              方向键<span className="text-zinc-200">/</span>WASD 移动 · <span className="text-amber-500/90">Z</span> 互动 · <span className="text-zinc-200">X</span> 取消 · <span className="text-cyan-500/90">Shift</span> 认知过滤 · <span className="text-zinc-200">C</span> 菜单 · <span className="text-zinc-200">F</span> 退出全屏
+            </span>
+          </div>
+        )}
 
         {/* 触屏/虚拟控制（全屏内显示） */}
         {showVk && (
