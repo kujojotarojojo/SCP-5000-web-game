@@ -110,6 +110,8 @@ export class MenuScene implements Scene {
         } else if (this.sel === 3) {
           if (d !== 0) { CFG.crt = !CFG.crt; }
         } else if (this.sel === 4) {
+          if (d !== 0) { CFG.weather = !CFG.weather; sfx('switch'); }
+        } else if (this.sel === 5) {
           if (d !== 0) { G.flags.storyMode = !G.flags.storyMode; sfx('switch'); }
         }
         saveCfg();
@@ -120,11 +122,12 @@ export class MenuScene implements Scene {
       if (Input.pressed('right')) adjust(1);
       if (Input.pressed('confirm')) {
         if (this.sel === 3) { CFG.crt = !CFG.crt; saveCfg(); sfx('switch'); }
-        else if (this.sel === 4) {
+        else if (this.sel === 4) { CFG.weather = !CFG.weather; saveCfg(); sfx('switch'); }
+        else if (this.sel === 5) {
           G.flags.storyMode = !G.flags.storyMode;
           sfx('switch');
         }
-        else if (this.sel === 5) {
+        else if (this.sel === 6) {
           // 返回标题（进度已自动保存于存档点）
           sfx('confirm');
           this.ctrl.replace({ update: () => {}, draw: () => {} } as Scene);
@@ -137,7 +140,7 @@ export class MenuScene implements Scene {
   private rowCount(): number {
     if (this.tab === 'items') return Math.max(1, G.items.length);
     if (this.tab === 'docs') return Math.max(1, G.docs.length);
-    if (this.tab === 'system') return 6;
+    if (this.tab === 'system') return 7;
     return 0;
   }
 
@@ -391,6 +394,7 @@ export class MenuScene implements Scene {
       { label: '音效音量', text: `${Math.round(CFG.sfx * 100)}%`, slider: true, value: CFG.sfx },
       { label: '文字速度', text: `×${CFG.textSpeed.toFixed(2)}`, slider: true, value: (CFG.textSpeed - 0.5) / 2 },
       { label: 'CRT 滤镜', text: CFG.crt ? '开' : '关' },
+      { label: '天气效果', text: CFG.weather ? '开' : '关' },
       { label: '剧情模式（自动演出）', text: isStory() ? '开 · 对话与战斗自动运行' : '关' },
       { label: '返回标题', text: '（进度保存于存档点）' },
     ];

@@ -1350,6 +1350,45 @@ const PROP_DEADTREE = [
   '....kqqqqk......',
   '....kkkkkk......',
 ];
+/* 摇摆帧：树冠/枝头向右侧倾 1px（主干不动，配慢速摆动） */
+const PROP_TREE_1 = [
+  '......kkkkk.....',
+  '....kkTTTTTkk...',
+  '...kTTTTTTTTTk..',
+  '..kTTTkTTTkTTTk.',
+  '..kTTkTTTTTkTTk.',
+  '.kTTTTkTTkTTTTTk',
+  '.kTTTTTTTTTTTTTk',
+  '.kTTTkTTTTTkTTTk',
+  '..kTTkTTTTTkTTk.',
+  '..kTTTTkkTTTTTk.',
+  '...kTTTkkTTTTk..',
+  '...kkknnkkkk....',
+  '.....knnk.......',
+  '.....knnk.......',
+  '.....knnk.......',
+  '.....knnk.......',
+  '....knnnnk......',
+  '....kkkkkk......',
+];
+const PROP_DEADTREE_1 = [
+  '...k..kk........',
+  '..kqk.kqk...k...',
+  '...kqkkqk..kq...',
+  '....kqqqkkkqk...',
+  '.....kqqqqqk....',
+  '......kqqqk.....',
+  '......kqk.......',
+  '...k...kqk......',
+  '..kqk..kqk......',
+  '...kqkkqqk......',
+  '....kqqqqk......',
+  '.....kqqk.......',
+  '.....kqqk.......',
+  '.....kqqk.......',
+  '....kqqqqk......',
+  '....kkkkkk......',
+];
 const PROP_FENCE = [
   '................',
   '.k...........k..',
@@ -2480,7 +2519,9 @@ export function initSprites() {
   add('p_blood', PROP_BLOOD);
   add('p_rubble', PROP_RUBBLE);
   add('p_tree', PROP_TREE);
+  add('p_tree_1', PROP_TREE_1);
   add('p_deadtree', PROP_DEADTREE);
+  add('p_deadtree_1', PROP_DEADTREE_1);
   add('p_fence', PROP_FENCE);
   add('p_console', PROP_CONSOLE);
   add('p_sw_off', PROP_SWITCH_OFF);

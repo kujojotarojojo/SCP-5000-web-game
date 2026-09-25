@@ -343,8 +343,8 @@ export function writeMeta(m: Meta) {
 
 /* ---------------- 设置 ---------------- */
 
-export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; }
-export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true };
+export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; }
+export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true, weather: true };
 export function loadCfg() {
   try {
     const raw = localStorage.getItem('scp5000_ut_cfg');

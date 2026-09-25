@@ -11,7 +11,7 @@ import {
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { TILES, drawTile } from './tiles';
-import { playMusic, sfx, stopMusic } from './audio';
+import { playMusic, sfx, stopMusic, setWeatherAmb } from './audio';
 import { MapDef, EntityDef, NpcDef } from './maptypes';
 import { MAPS } from './maps';
 import { SCRIPTS, NOTES } from './scripts';
@@ -20,6 +20,7 @@ import { POOLS, ENEMIES } from './enemies';
 import { BattleScene } from './battle';
 import { makeInterlude } from './interlude';
 import { STORY_ROUTES } from './storymode';
+import { Weather, WeatherKind, MAP_WEATHER, weatherAmbOf } from './weather';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 const DIRV: Record<Dir, [number, number]> = {
@@ -126,8 +127,12 @@ export class OverworldScene implements Scene {
   particles = new Particles();
   rings = new Rings();
   ambMotes: { x: number; y: number; vx: number; vy: number; ph: number }[] = [];
-  /* 环境生物（0乌鸦 1风滚草）—— 让世界活起来 */
-  ambLife: { kind: number; x: number; y: number; vx: number; vy: number; ph: number; life: number }[] = [];
+  /* 环境生物（0乌鸦 1风滚草 2飞蛾）—— 让世界活起来 */
+  ambLife: { kind: number; x: number; y: number; vx: number; vy: number; ph: number; life: number; lx?: number; ly?: number }[] = [];
+  /* 天气系统 */
+  weather = new Weather();
+  /* 场上光源（篝火/路灯）：飞蛾轨道中心 */
+  lightSpots: { x: number; y: number; fire: boolean }[] = [];
   encSteps = 0;
   encCd = 0;                       // 战后遇敌冷却
   encounterPending = 0;            // 遭遇预警动画
@@ -221,6 +226,27 @@ export class OverworldScene implements Scene {
         });
       }
     }
+    // 光源扫描（篝火/路灯）→ 生成绕灯飞蛾
+    this.lightSpots = [];
+    for (let y = 0; y < this.map.rows.length; y++) {
+      for (let x = 0; x < this.map.rows[y].length; x++) {
+        const l = this.map.legend[this.map.rows[y][x]];
+        const prop = l?.prop || '';
+        if (prop === 'p_fire_0') this.lightSpots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE - 14, fire: true });
+        else if (prop === 'p_lamp') this.lightSpots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE - 34, fire: false });
+      }
+    }
+    let moths = 0;
+    for (const s of this.lightSpots) {
+      const n = s.fire ? 2 : 1;
+      for (let i = 0; i < n && moths < 5; i++, moths++) {
+        this.ambLife.push({
+          kind: 2, x: s.x, y: s.y, lx: s.x, ly: s.y,
+          vx: 2.2 + rng() * 2.6, vy: 9 + rng() * 13,
+          ph: rng() * 7, life: 1e9,
+        });
+      }
+    }
     if (!silent) autoSave();
     // onEnter 剧本
     const oe = this.map.onEnter;
@@ -280,6 +306,14 @@ export class OverworldScene implements Scene {
   update(dt: number) {
     this.time += dt;
     G.playtime += dt;
+    // 天气：同步地图绑定与全局开关（菜单可实时切换）
+    const wk: WeatherKind = CFG.weather ? (MAP_WEATHER[this.mapId] || 'clear') : 'clear';
+    if (this.weather.kind !== wk) {
+      this.weather.set(wk);
+      const amb = weatherAmbOf(wk);
+      setWeatherAmb(amb ? amb.kind : null, amb ? amb.vol : 1);
+    }
+    this.weather.update(dt, this.camX, this.camY, this.map.rows[0].length * TILE, this.map.rows.length * TILE);
     this.particles.update(dt);
     this.rings.update(dt);
     if (this.encCd > 0) this.encCd -= dt;
@@ -1128,6 +1162,12 @@ export class OverworldScene implements Scene {
           a.vx = (a.vx > 0 ? 1 : -1) * (34 + rng() * 26);
           a.life = 8 + rng() * 8;
         }
+      } else if (a.kind === 2) {
+        // 飞蛾：绕光源椭圆轨道，半径呼吸变化（vx=角速度 rad/s）
+        a.ph += (a.vx - 1) * dt;
+        const r = a.vy + Math.sin(a.ph * 0.9) * 4;
+        a.x = (a.lx ?? a.x) + Math.cos(a.ph) * r;
+        a.y = (a.ly ?? a.y) + Math.sin(a.ph) * r * 0.55 - 6;
       } else {
         // 风滚草：滚动 + 弹跳，撞墙反弹
         a.x += a.vx * dt;
@@ -1160,6 +1200,20 @@ export class OverworldScene implements Scene {
             drawShadow(g, dx, dy + 26, 5);
             g.globalAlpha = 1;
             drawSprite(g, 'p_crow_' + frame, dx, dy, 0.92, a.vx < 0);
+          },
+        });
+      } else if (a.kind === 2) {
+        // 飞蛾：闪烁的小白点，绕灯盘旋
+        const blink = 0.3 + 0.55 * Math.abs(Math.sin(a.ph * 2.7));
+        draws.push({
+          y: dy - 4,
+          fn: () => {
+            g.globalAlpha = blink;
+            g.fillStyle = '#e8e2c8';
+            g.fillRect(Math.round(dx), Math.round(dy), 2, 2);
+            g.globalAlpha = blink * 0.4;
+            g.fillRect(Math.round(dx) - 1, Math.round(dy) - 1, 4, 4);
+            g.globalAlpha = 1;
           },
         });
       } else {
@@ -1335,6 +1389,20 @@ export class OverworldScene implements Scene {
       }
     }
 
+    // 水面高光扫掠（缓慢斜向亮带，掠过水格）
+    for (let ty = t0y; ty <= t1y; ty++) {
+      for (let tx = t0x; tx <= t1x; tx++) {
+        const l = this.legendAt(tx, ty);
+        if (!l || l.tile !== 'water') continue;
+        const ph = (this.time * 20 + tx * 14 - ty * 9) % 96;
+        if (ph < 3) {
+          g.globalAlpha = 0.13 * (1 - ph / 3);
+          g.fillStyle = '#bfe8f2';
+          g.fillRect(tx * TILE, ty * TILE + 8, TILE, 2);
+        }
+      }
+    }
+
     // ---- 确定性贴纸装饰（按格子哈希撒细节，免地图数据） ----
     this.drawDecals(g, t0x, t0y, t1x, t1y);
 
@@ -1361,6 +1429,9 @@ export class OverworldScene implements Scene {
     }
     g.globalAlpha = 1;
 
+    // 天气背景层（世界空间：雨背景丝 / 雪 / 灰烬 / 余烬 / 孢子 / 涟漪）
+    this.weather.drawBack(g, this.camX, this.camY);
+
     // 道具层（y 排序收集）
     interface Drawable { y: number; fn: () => void; }
     const draws: Drawable[] = [];
@@ -1385,9 +1456,14 @@ export class OverworldScene implements Scene {
         if (l.doorKey && G.flags[`dk_${this.mapId}_${tx}_${ty}`]) continue;
         if (propKey && SPR[propKey]) {
           let key = propKey;
-          // 动画道具：存在 _1 帧则自动切换（p_lamp → p_lamp_0/1；p_fire_0 → p_fire_0/1）
-          if (SPR[key + '_1']) key += '_' + (Math.floor(this.time * 3.2) % 2);
-          else if (key.endsWith('_0') && SPR[key.slice(0, -2) + '_1']) {
+          // 摇摆道具：树冠慢速摆动（区别于通用 3.2fps，风感更自然）
+          const swayHz = key === 'p_tree' ? 0.55 : key === 'p_deadtree' ? 0.4 : 0;
+          if (swayHz > 0 && SPR[key + '_1']) {
+            key += '_' + (Math.floor(this.time * swayHz * 2) % 2);
+          } else if (SPR[key + '_1']) {
+            // 动画道具：存在 _1 帧则自动切换（p_lamp → p_lamp_0/1；p_fire_0 → p_fire_0/1）
+            key += '_' + (Math.floor(this.time * 3.2) % 2);
+          } else if (key.endsWith('_0') && SPR[key.slice(0, -2) + '_1']) {
             key = key.slice(0, -2) + '_' + (Math.floor(this.time * 3.2) % 2);
           }
           const dx = tx * TILE + TILE / 2, dy = ty * TILE + TILE;
@@ -1408,6 +1484,29 @@ export class OverworldScene implements Scene {
             g.beginPath();
             g.arc(dx, dy - 18, 20, 0, Math.PI * 2);
             g.fill();
+            g.globalAlpha = 1;
+          }
+          // 篝火：呼吸光晕 + 飞散火星
+          if (key.startsWith('p_fire')) {
+            const fl = 0.1 + Math.sin(this.time * 7 + tx * 2.3) * 0.035 + Math.sin(this.time * 13 + ty) * 0.02;
+            g.globalAlpha = fl;
+            g.fillStyle = '#e08a3c';
+            g.beginPath(); g.arc(dx, dy - 12, 30, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = fl * 1.4;
+            g.beginPath(); g.arc(dx, dy - 12, 17, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+            if (rng() < 0.5) {
+              this.particles.spawn(dx + (rng() - 0.5) * 8, dy - 14, 1, rng() < 0.5 ? '#e08a3c' : '#f0b054', 16, 1, 0.65, -46);
+            }
+          }
+          // 路灯：暖黄光晕
+          if (key.startsWith('p_lamp')) {
+            const gl = 0.07 + Math.sin(this.time * 2.2 + tx) * 0.02;
+            g.globalAlpha = gl;
+            g.fillStyle = '#ffd98a';
+            g.beginPath(); g.arc(dx, dy - 34, 26, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = gl * 0.9;
+            g.beginPath(); g.arc(dx, dy - 34, 14, 0, Math.PI * 2); g.fill();
             g.globalAlpha = 1;
           }
           draws.push({ y: dy, fn: () => drawSprite(g, key, dx, dy) });
@@ -1474,6 +1573,15 @@ export class OverworldScene implements Scene {
         fn: () => {
           drawShadow(g, dx, dy - 2);
           drawSprite(g, key, dx, dy);
+          // 闪烁者：眼窝深处极缓慢的红光脉动（不破坏石像质感）
+          if (e.type === 'flickerer') {
+            const gl = 0.1 + 0.08 * Math.sin(this.time * 0.9 + e.x);
+            g.globalAlpha = gl;
+            g.fillStyle = '#c8433c';
+            g.fillRect(dx - 6, dy - 31, 2, 2);
+            g.fillRect(dx + 4, dy - 31, 2, 2);
+            g.globalAlpha = 1;
+          }
           if (e.state === 'alert' || e.state === 'chase') {
             const pop = 1 + Math.max(0, Math.sin(this.time * 10)) * 0.25;
             g.save();
@@ -1500,6 +1608,16 @@ export class OverworldScene implements Scene {
       fn: () => {
         drawShadow(g, this.px, this.py - 2, this.filtering ? 5 : 9);
         drawSprite(g, pkey, this.px, this.py + idleBob, alpha);
+        // 护具核心指示灯：待机时缓慢呼吸脉冲
+        if (G.flags.suited && !this.moving) {
+          const pl = 0.3 + 0.28 * Math.sin(this.time * 2.2);
+          g.globalAlpha = pl;
+          g.fillStyle = '#58d6c8';
+          g.fillRect(this.px - 1, this.py - 25 + idleBob, 2, 2);
+          g.globalAlpha = pl * 0.35;
+          g.fillRect(this.px - 2, this.py - 26 + idleBob, 4, 4);
+          g.globalAlpha = 1;
+        }
         if (this.filtering) {
           g.globalAlpha = 0.25;
           g.strokeStyle = PAL.soulDash;
@@ -1517,10 +1635,10 @@ export class OverworldScene implements Scene {
     draws.sort((a, b) => a.y - b.y);
     for (const d of draws) d.fn();
 
-    // 探照灯（覆盖层）
+    // 探照灯（覆盖层，光圈半径缓慢呼吸）
     for (const e of this.entities) {
       if (e.type !== 'light') continue;
-      const r = e.def.radius || 80;
+      const r = (e.def.radius || 80) + Math.sin(this.time * 1.6 + e.x * 0.05) * 5;
       const grad = g.createRadialGradient(e.x, e.y, 4, e.x, e.y, r);
       grad.addColorStop(0, 'rgba(255,250,220,0.5)');
       grad.addColorStop(0.7, 'rgba(255,250,220,0.25)');
@@ -1531,12 +1649,12 @@ export class OverworldScene implements Scene {
       g.fill();
     }
 
-    // 视野锥（MTF）
+    // 视野锥（MTF，带缓慢扫摆）
     for (const e of this.entities) {
       if (e.type !== 'mtf') continue;
       const [fx, fy] = DIRV[e.dir];
       const len = (e.def.cone || 4) * TILE;
-      const a = Math.atan2(fy, fx);
+      const a = Math.atan2(fy, fx) + Math.sin(this.time * 1.3 + e.x * 0.07) * 0.07;
       const spread = 0.62;
       const coneAlpha = e.state === 'patrol' ? 0.13 : 0.3;
       g.globalAlpha = this.filtering ? coneAlpha * 0.3 : coneAlpha;
@@ -1585,6 +1703,9 @@ export class OverworldScene implements Scene {
         drawSprite(g, 'flickerer', hx, 300, 0.22);
       }
     }
+
+    // 天气前景层（屏幕空间：雨前景 / 雪 / 沙尘 / 雾团 / 色调 / 闪电）
+    this.weather.drawFront(g);
 
     // 位置横幅（面板化）
     if (this.banner.t > 0) {

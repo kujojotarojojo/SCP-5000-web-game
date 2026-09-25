@@ -913,6 +913,67 @@ class AudioEngine {
     }
   }
 
+  /* ---------- 天气环境声层（独立于曲目，跟随音乐音量） ---------- */
+  private weatherSess: { kind: 'rain' | 'wind'; src: AudioBufferSourceNode; lfo?: OscillatorNode; g: GainNode } | null = null;
+
+  setWeatherAmb(kind: 'rain' | 'wind' | null, vol = 1) {
+    if (!this.ensure() || !this.ctx) return;
+    const ctx = this.ctx;
+    /* 同类型仅调音量 */
+    if (this.weatherSess && kind && this.weatherSess.kind === kind) {
+      const g = this.weatherSess.g.gain;
+      try { g.cancelScheduledValues(ctx.currentTime); } catch { /* ignore */ }
+      g.setValueAtTime(g.value, ctx.currentTime);
+      g.linearRampToValueAtTime(this.weatherVol(kind, vol), ctx.currentTime + 0.4);
+      return;
+    }
+    /* 淡出旧层 */
+    if (this.weatherSess) {
+      const old = this.weatherSess;
+      this.weatherSess = null;
+      try { old.g.gain.cancelScheduledValues(ctx.currentTime); } catch { /* ignore */ }
+      old.g.gain.setValueAtTime(old.g.gain.value, ctx.currentTime);
+      old.g.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.7);
+      const stopAt = ctx.currentTime + 0.8;
+      try { old.src.stop(stopAt); } catch { /* ignore */ }
+      if (old.lfo) { try { old.lfo.stop(stopAt); } catch { /* ignore */ } }
+      setTimeout(() => { try { old.g.disconnect(); } catch { /* ignore */ } }, 900);
+    }
+    if (!kind) return;
+    /* 建立新层 */
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf!;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, ctx.currentTime);
+    g.gain.linearRampToValueAtTime(this.weatherVol(kind, vol), ctx.currentTime + 0.9);
+    let lfo: OscillatorNode | undefined;
+    if (kind === 'rain') {
+      filter.type = 'highpass';
+      filter.frequency.value = 950;
+      src.playbackRate.value = 1;
+    } else {
+      filter.type = 'lowpass';
+      filter.frequency.value = 420;
+      filter.Q.value = 0.7;
+      src.playbackRate.value = 0.72;
+      lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.13;
+      const lg = ctx.createGain();
+      lg.gain.value = this.weatherVol(kind, vol) * 0.5;
+      lfo.connect(lg); lg.connect(g.gain);
+      lfo.start();
+    }
+    src.connect(filter); filter.connect(g); g.connect(this.musicG!);
+    src.start();
+    this.weatherSess = { kind, src, lfo, g };
+  }
+
+  private weatherVol(kind: 'rain' | 'wind', vol: number): number {
+    return (kind === 'rain' ? 0.045 : 0.075) * vol;
+  }
+
   /* ---------- 音效 ---------- */
   sfx(name: string) {
     if (!this.ensure() || !this.ctx) return;
@@ -962,6 +1023,15 @@ class AudioEngine {
       case 'chapter': T('triangle', 220, t, 0.6, 0.16); T('triangle', 330, t + 0.15, 0.6, 0.12); T('sine', 440, t + 0.3, 0.7, 0.08); break;
       case 'flee': [600, 500, 400, 300].forEach((f, i) => T('square', f, t + i * 0.06, 0.07, 0.09)); break;
       case 'lowhp': T('sine', 880, t, 0.1, 0.06); break;
+      case 'thunder':
+        /* 雷声：低频长轰 + 双层噪声 + 远端回响 */
+        this.noise(t, 1.7, 0.3, 'lp', 240);
+        this.noise(t + 0.1, 1.0, 0.17, 'lp', 520);
+        this.noise(t + 0.5, 0.8, 0.08, 'lp', 180);
+        T('sine', 54, t, 1.3, 0.26);
+        T('sine', 41, t + 0.28, 1.5, 0.2);
+        T('sine', 60, t + 0.9, 1.1, 0.09);
+        break;
       default: break;
     }
   }
@@ -970,4 +1040,5 @@ class AudioEngine {
 export const AudioSys = new AudioEngine();
 export function playMusic(id: string) { AudioSys.play(id); }
 export function stopMusic() { AudioSys.stop(); }
+export function setWeatherAmb(kind: 'rain' | 'wind' | null, vol = 1) { AudioSys.setWeatherAmb(kind, vol); }
 export function sfx(name: string) { AudioSys.sfx(name); }

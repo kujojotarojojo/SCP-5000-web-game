@@ -1222,11 +1222,21 @@ export class BattleScene implements Scene {
       if (e.spared) return;
       if (e.dead && e.deadT > 0.45) return;
       const dissolve = e.dead ? 1 - e.deadT / 0.45 : 1;
-      const bob = Math.sin(Date.now() / 400 + i) * 4;
-      const x = this.enemyX(i) + (e.shake > 0 ? (rng() - 0.5) * 10 : 0);
+      // 双频呼吸（慢浮 + 细颤）+ 水平微摆，比单频正弦生动
+      const bt = Date.now();
+      const bob = Math.sin(bt / 400 + i) * 4 + Math.sin(bt / 170 + i * 2.3) * 1.2;
+      const sway = Math.sin(bt / 540 + i * 1.7) * 1.6;
+      const x = this.enemyX(i) + sway + (e.shake > 0 ? (rng() - 0.5) * 10 : 0);
       const y = this.enemyY(e) + bob;
       const spr = SPR[e.def.sprite];
       if (spr) {
+        // 脚部接地阴影（随呼吸缩放）
+        g.globalAlpha = 0.22 * dissolve;
+        g.fillStyle = '#000';
+        g.beginPath();
+        g.ellipse(this.enemyX(i), this.enemyY(e) + 12, spr.width * 0.3, 5, 0, 0, Math.PI * 2);
+        g.fill();
+        g.globalAlpha = 1;
         if (e.flash > 0 && Math.floor(e.flash * 20) % 2 === 0) {
           g.globalAlpha = 0.55 * dissolve;
         } else {
