@@ -1028,6 +1028,143 @@ const HEART_DASH = [
   '...x...',
 ];
 
+/* ---------------- 基金会释放收容物 · 战斗立绘 ---------------- */
+
+/* SCP-096 羞怯者：苍白瘦长，双手捂脸，长臂缠身 */
+const B096 = [
+  '........kkkkkkkk........',
+  '......kkwwwwwwwwkk......',
+  '.....kwwwwwwwwwwwwk.....',
+  '....kwwwwwwwwwwwwwwk....',
+  '....kwwwwwwwwwwwwwwk....',
+  '...kwwwwwwwwwwwwwwwwk...',
+  '...kwwkwwwwwwwwwwkwwk...',
+  '..kwwwkwwwwwwwwwwkwwwk..',
+  '..kwwwwkwwwwwwwwkwwwwk..',
+  '..kwkwwwkwwwwwwkwwwkwk..',
+  '..kwkkwwwkwwwwkwwwkkwk..',
+  '..kwwkkwwwwkkwwwwkkwwk..',
+  '..kwwwkwwwwwwwwwwkwwwk..',
+  '..kwwwwkwwwwwwwwkwwwwk..',
+  '...kwwwwwwwwwwwwwwwwk...',
+  '...kWwwwwwwwwwwwwwwWk...',
+  '....kwwwwwwwwwwwwwwk....',
+  '....kWwwwkwwwwkwwwWk....',
+  '.....kwwk.kwwk.kwwk.....',
+  '.....kwwk.kwwk.kwwk.....',
+  '....kwwwk.kwwk.kwwwk....',
+  '....kwWWk.kwwk.kWWwk....',
+  '.....kkk..kwwk..kkk.....',
+  '..........kwwk..........',
+  '.........kwwwwk.........',
+  '.........kkkkkk.........',
+];
+
+/* SCP-1048 造物熊：白色小熊，纽扣眼，腹部有缝线 */
+const BEAR = [
+  '..kk........kk.......',
+  '.kwwk......kwwk......',
+  '.kwwkkkkkkkkwwk......',
+  '.kwwwwwwwwwwwwk......',
+  'kwwwwwwwwwwwwwwk.....',
+  'kwkkwwwwwwwwkkwwk....',
+  'kwwwwkkkkkkwwwwwk....',
+  'kwwwwkhhhhkwwwwwk....',
+  '.kwwwwkkkkwwwwwk.....',
+  '.kwwwwwwwwwwwwwk.....',
+  'kwwwwwwwwwwwwwwwk....',
+  'kwwkwwwwwwwwwkwwk....',
+  'kwwkkwwwwwwwkkwwk....',
+  'kwwwkwwwwwwwkwwwk....',
+  '.kwwwwEEEEEwwwwk.....',
+  '.kwwwwEwwwEwwwwk.....',
+  '.kwwwwEEEEEwwwwk.....',
+  '..kwwwwwwwwwwwk......',
+  '..kwwkwwwkwwwwk......',
+  '..kwwk...kwwwwk......',
+  '..kkkk...kkkkkk......',
+];
+
+/* SCP-610 感染体：蠕动的肉块，肉褶中有嘴与眼 */
+const FLESH = [
+  '......kkkk..kkkk......',
+  '....kkrrrrkkrrrrkk....',
+  '..kkrrrrrrrrrrrrrrkk..',
+  '.krrrrrrrrrrrrrrrrrrk.',
+  'krrrrrkkkkkrrrrrrrrrrk',
+  'krrrrkwwwwwkrrrrrrrrrk',
+  'krrrrkwwwwwkrrrrrrrrrk',
+  'krrrrrkkkkkrrrkkkkrrrk',
+  'krrrrrrrrrrrrkwwwwkrrk',
+  'krkkkrrrrrrrrkwwwwkrrk',
+  'krkEkkrrrrrrrrkkkkkrrk',
+  'krkEkrrrrrrrrrrrrrrrrk',
+  'krkkkrrrrkkkrrrrrrrrrk',
+  '.krrrrrrkwwwkrrrrrrrk.',
+  '.krrrrrrkwwwkrrrrrrrk.',
+  '..krrrrrrkkkrrrrrrrk..',
+  '...kkrrrrrrrrrrrrkk...',
+  '.....kkkkrrrrkkkk.....',
+  '.........kkkk.........',
+];
+
+/* SCP-3199 非人：苍白细长人形，关节反向，头部如卵 */
+const EGGMAN = [
+  '.......kkkkkk.......',
+  '.....kkwwwwwwkk.....',
+  '....kwwwwwwwwwwk....',
+  '....kwkwwwwwwkwk....',
+  '....kwwwwwwwwwwk....',
+  '....kwkkwwwwkkwk....',
+  '....kwwwwwwwwwwk....',
+  '.....kwwkkkkwwk.....',
+  '......kwwwwwwk......',
+  '.......kwwwwk.......',
+  '.......kWwwWk.......',
+  '......kwwwwwwk......',
+  '.....kwwwwwwwwk.....',
+  '....kwwkwwwwkwwk....',
+  '...kwwwkwwwwkwwwk...',
+  '...kwwk.kwwk.kwwk...',
+  '...kwwk.kwwk.kwwk...',
+  '..kwwwk.kwwk.kwwwk..',
+  '..kwwk..kwwk..kwwk..',
+  '..kwwk..kwwk..kwwk..',
+  '.kwwwk..kwwk..kwwwk.',
+  '.kWwwk..kwwk..kwwWk.',
+  '.kwwwk.kwwwwk.kwwwk.',
+  '..kkk..kwwwwk..kkk..',
+  '.......kwwwwk.......',
+  '.......kkkkkk.......',
+];
+
+/* SCP-1440 无处老人：黑袍老者，膝上摊着骨牌 */
+const OLDMAN = [
+  '.......kkkkkk.......',
+  '......kqqqqqqk......',
+  '.....kqqqqqqqqk.....',
+  '.....kqwhhhhwwq.....',
+  '.....kqwwwwwwwq.....',
+  '.....kqwwkkkwwq.....',
+  '.....kqqwwwwwqq.....',
+  '.....kqqqwwwqqq.....',
+  '......kqqqqqqk......',
+  '....kkqqqqqqqqkk....',
+  '...kqqqqqqqqqqqqk...',
+  '..kqqqqqqqqqqqqqqk..',
+  '..kqqqqqqqqqqqqqqk..',
+  '..kqqqiiiiiiiiqqqk..',
+  '..kqqqiiwiiwiiqqqk..',
+  '..kqqqiiiiiiiiqqqk..',
+  '..kqqqqiiiiiiqqqqk..',
+  '...kqqqqqqqqqqqqk...',
+  '...kqqqqqqqqqqqqk...',
+  '...kqqqkqqqqkqqqk...',
+  '...kqqqkqqqqkqqqk...',
+  '..kqqqqkqqqqkqqqqk..',
+  '..kkkkk.kkkk.kkkkk..',
+];
+
 /* ============================================================
  * 道具 / 场景物
  * ============================================================ */
@@ -1578,6 +1715,12 @@ export function initSprites() {
   add('b_slender', SLENDER_B, 3);
   add('b_shadow', SHADOW_B, 3);
   add('b_682', B682, 3);
+  // 基金会释放的收容物
+  add('b_096', B096, 3);
+  add('b_bear', BEAR, 3);
+  add('b_flesh', FLESH, 3);
+  add('b_egg', EGGMAN, 3);
+  add('b_oldman', OLDMAN, 3);
 
   // 灵魂
   add('heart', HEART, 2);

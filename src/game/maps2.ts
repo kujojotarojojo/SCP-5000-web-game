@@ -275,10 +275,12 @@ export const MAPS_B: Record<string, MapDef> = {
     triggers: [
       { id: 'case', x: 1, y: 6, w: 5, h: 3, once: true, script: 'jrnCase' },
       { id: 'gocfire', x: 16, y: 6, w: 5, h: 2, once: true, script: 'gocFire' },
+      // SCP-1440 无处老人：荒漠废墟中的牌局（原著：在难民营之间被运送）
+      { id: 'oldman', x: 22, y: 9, w: 2, h: 3, once: true, script: 'desertOldman' },
     ],
     doors: [
       { x: 0, y: 7, to: 's19_maze', tx: 21, ty: 6, silent: true },
-      { x: 39, y: 7, to: 'jrn_city', tx: 3, ty: 9, silent: true },
+      { x: 39, y: 7, to: 'jrn_tunnel', tx: 2, ty: 5, silent: true },
     ],
     onEnter: 'jrnGap',
   },
@@ -307,8 +309,8 @@ export const MAPS_B: Record<string, MapDef> = {
       { id: 'touch', x: 15, y: 9, w: 5, h: 3, once: true, script: 'slenderTouch' },
     ],
     doors: [
-      { x: 0, y: 9, to: 'jrn_desert', tx: 37, ty: 7, silent: true },
-      { x: 35, y: 9, to: 'jrn_coast', tx: 3, ty: 7, silent: true },
+      { x: 0, y: 9, to: 'jrn_tunnel', tx: 33, ty: 5, silent: true },
+      { x: 35, y: 9, to: 'jrn_market', tx: 2, ty: 7, silent: true },
     ],
     onEnter: 'jrnCityIntro',
   },
@@ -344,8 +346,117 @@ export const MAPS_B: Record<string, MapDef> = {
       '#~~~~~#....p.......#.....#',
       '##########################',
     ],
+    triggers: [
+      // SCP-682 拦截战（原著：682 被释放）——码头必经之路
+      { id: 'lizard', x: 13, y: 5, w: 6, h: 7, once: true, script: 'coast682' },
+    ],
+    doors: [
+      { x: 0, y: 7, to: 'jrn_market', tx: 31, ty: 7, silent: true },
+    ],
+    onEnter: null as any,
+  },
+
+  /* ================= 第三章·新：州际隧道（SCP-096） ================= */
+
+  jrn_tunnel: {
+    id: 'jrn_tunnel', name: '州际隧道 · 40号', music: 'chase', indoor: true, dark: 0.45,
+    legend: {
+      '#': { tile: 'rock', solid: true },
+      'a': { tile: 'asphalt' },
+      '.': { tile: 'asphalt' },
+      'r': { tile: 'road' },
+      'v': { tile: 'grate', enc: true },
+      'x': { tile: 'rubble', enc: true },
+      'K': { prop: 'p_crate', solid: true, interact: 'item:food' },
+      'B': { prop: 'p_barrel', solid: true, interact: 'item:battery' },
+      'S': { prop: 'p_save', solid: true, interact: 'save' },
+      'C': { prop: 'p_charger', solid: true, interact: 'charge' },
+      'M': { prop: 'p_console', solid: true, interact: 'doc:doc_096' },
+      'o': { prop: 'p_car', solid: true },
+    },
+    enc: { rate: 0.09, pool: 'tunnel' },
+    rows: [
+      '####################################',
+      '#aaaav.....x......x......x.....vaaa#',
+      '#aaa............................aaa#',
+      '#..K.............oo.............B..#',
+      '#........v.......v.......v.........#',
+      '#rrrrrr#rrrrrrr#rrrrrrr#rrrrrrr#rrr#',
+      '#.....v......v......v..............#',
+      '#..................................#',
+      '#..C....S........M........K........#',
+      '#aaa...........oo...............v..#',
+      '#aaa.....x.......x.................#',
+      '#aaaav.........................vaaa#',
+      '####################################',
+    ],
+    entities: [
+      { id: 't1', type: 'flickerer', x: 12, y: 3, sprite: 'flickerer', battle: 'flickerer' },
+      { id: 't2', type: 'flickerer', x: 24, y: 8, sprite: 'flickerer', battle: 'flickerer' },
+      {
+        id: 'tl1', type: 'light', x: 18, y: 5, radius: 72, spd: 1.6,
+        path: [{ x: 10, y: 5 }, { x: 26, y: 5 }, { x: 10, y: 5 }],
+      },
+    ],
+    triggers: [
+      { id: 'tintro', x: 2, y: 4, w: 4, h: 3, once: true, script: 'tunnelIntro' },
+      // SCP-096 事件（隧道中段）：直面释放的收容物
+      { id: 's096', x: 15, y: 3, w: 7, h: 6, once: true, script: 'tunnel096' },
+    ],
+    doors: [
+      { x: 0, y: 5, to: 'jrn_desert', tx: 37, ty: 7, silent: true },
+      { x: 35, y: 5, to: 'jrn_city', tx: 3, ty: 9, silent: true },
+    ],
+    onEnter: null as any,
+  },
+
+  /* ================= 第三章·新：死城大卖场（SCP-610 / SCP-1048） ================= */
+
+  jrn_market: {
+    id: 'jrn_market', name: '死城 · 山姆会员大卖场', music: 'town', indoor: true, dark: 0.3,
+    legend: {
+      '#': { tile: 'cityWall', solid: true },
+      'a': { tile: 'asphalt' },
+      '.': { tile: 'sidewalk' },
+      'v': { tile: 'grate', enc: true },
+      'x': { tile: 'rubble', enc: true },
+      'L': { prop: 'p_locker', solid: true },
+      'V': { prop: 'p_vending', solid: true, interact: 'item:food' },
+      'S': { prop: 'p_save', solid: true, interact: 'save' },
+      'C': { prop: 'p_charger', solid: true, interact: 'charge' },
+      'K': { prop: 'p_crate', solid: true, interact: 'item:medkit' },
+      'B': { prop: 'p_barrel', solid: true, interact: 'item:battery' },
+      'M': { prop: 'p_console', solid: true, interact: 'doc:doc_1437' },
+      'o': { prop: 'p_stretcher', solid: true },
+    },
+    enc: { rate: 0.1, pool: 'market' },
+    rows: [
+      '##################################',
+      '#...LL....LL....LL....LL....LL...#',
+      '#................................#',
+      '#..K............V.............B..#',
+      '#................................#',
+      '#...LL....LL....LL....LL....LL...#',
+      '#................................#',
+      '#aaaaaaaCaaaaaaaaaaaaaaaaaaaaaaaa#',
+      '#...LL....LL....LL....LL....LL...#',
+      '#................................#',
+      '#..S...........M.................#',
+      '#................................#',
+      '#...LL....LL....LL....LL....LL...#',
+      '#..K.........x.........x.........#',
+      '##################################',
+    ],
+    triggers: [
+      { id: 'mkintro', x: 2, y: 5, w: 4, h: 5, once: true, script: 'marketIntro' },
+      // 玩具区：SCP-1048 造物熊
+      { id: 'bear', x: 10, y: 2, w: 10, h: 4, once: true, script: 'marketBear' },
+      // 生鲜区：SCP-610 感染群
+      { id: 'flesh', x: 24, y: 8, w: 8, h: 5, once: true, script: 'marketFlesh' },
+    ],
     doors: [
       { x: 0, y: 7, to: 'jrn_city', tx: 33, ty: 9, silent: true },
+      { x: 33, y: 7, to: 'jrn_coast', tx: 3, ty: 7, silent: true },
     ],
     onEnter: null as any,
   },

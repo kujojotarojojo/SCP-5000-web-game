@@ -2,7 +2,43 @@
  * SCP-5000：绝对排斥 —— 敌人定义 & 弹幕模式（传说之下式）
  * ============================================================ */
 
-import { pick, rng, clamp } from './core';
+import { pick, rng, clamp, curDiff } from './core';
+
+/* ---------------- 灵魂协议（彩色 SOUL · SCP 科幻化） ---------------- */
+
+/**
+ * 认知核心（SOUL）协议：护具的认知核心默认运行「基准协议」。
+ * 异常实体可以强行注入/劫持护具的处理协议，改变认知核心的行为方式。
+ * 【核心规则】主角不能自行切换协议——只有敌人可以。
+ */
+export type SoulMode = 'red' | 'yellow' | 'blue' | 'green' | 'purple' | 'cyan';
+
+export const SOUL_INFO: Record<SoulMode, { name: string; code: string; color: string; hi: string; tip: string }> = {
+  red: {
+    name: '基准协议', code: 'BASAL', color: '#ff2a3c', hi: '#ff7a86',
+    tip: '认知核心默认态：全向自由机动。Shift＝排斥冲刺（耗能量）。',
+  },
+  yellow: {
+    name: '脉冲协议', code: 'PULSE', color: '#ffd93d', hi: '#fde68a',
+    tip: '核心被劫持为定向排斥炮：按 Z 发射排斥脉冲，击毁可击毁的目标。',
+  },
+  blue: {
+    name: '锚定协议', code: 'ANCHOR', color: '#37a0ff', hi: '#9fe5ff',
+    tip: '质量锚定生效：重力向下。Z＝跳跃。贴地的扫描攻击——跳过它；高空坠击——别跳。',
+  },
+  green: {
+    name: '偏导协议', code: 'PARRY', color: '#4ade80', hi: '#bbf7d0',
+    tip: '偏导护盾展开：方向键转向盾面。用盾面挡住弹幕。绿色弹幕被格挡时回收生物电（生命+2）。',
+  },
+  purple: {
+    name: '轨道协议', code: 'RAIL', color: '#b06fd8', hi: '#d8b4fe',
+    tip: '周遭空间被拉伸：↑↓在横向轨道间切换，←→沿轨道移动。',
+  },
+  cyan: {
+    name: '惯性协议', code: 'STASIS', color: '#58d6c8', hi: '#a8f0e8',
+    tip: '惯性武装生效：青色弹幕只在目标移动时才能命中你。静止，就是护甲。',
+  },
+};
 
 /* ---------------- 弹幕结构 ---------------- */
 
@@ -26,6 +62,13 @@ export interface Bullet {
   update?: (b: Bullet, bf: BF, dt: number) => void;
   hitOnce?: boolean;
   hasHit?: boolean;
+  /* --- 协议扩展字段 --- */
+  shootable?: boolean;       // 黄·脉冲：可被排斥脉冲击毁
+  hpB?: number;              // 可击毁目标的耐久
+  stasis?: boolean;          // 青·惯性：仅目标移动时造成伤害
+  parry?: boolean;           // 绿·偏导：格挡后回复生命
+  floor?: boolean;           // 蓝·锚定：仅命中贴地状态（跳跃规避）
+  airOnly?: boolean;         // 蓝·锚定：仅命中滞空状态（贴地规避）
 }
 
 export interface BFBox { x: number; y: number; w: number; h: number; tw: number; th: number; }
@@ -40,6 +83,7 @@ export interface BF {
   spawn(b: Partial<Bullet>): Bullet;
   staticFx: number;          // 0~1 静电强度（被拉伸的人）
   flash: number;             // 黑闪
+  rage: boolean;             // 敌方狂暴（低血量：节奏加速）
 }
 
 export interface Pattern {
@@ -48,15 +92,29 @@ export interface Pattern {
   boxH?: number;
   init?: (bf: BF) => void;
   update: (bf: BF) => void;
+  /* --- AI / 意图扩展 --- */
+  name?: string;             // 招式名（意图栏显示）
+  hint?: string;             // 应对提示
+  soul?: SoulMode;           // 敌人强制注入的灵魂协议（主角不能自切换）
+  weight?: number;           // 选择权重（默认 1）
+  phase2?: boolean;          // 低血量时优先
+  anti?: 'edge' | 'center';  // 针对性：玩家爱贴边→edge · 爱居中→center
 }
 
 /* ---------------- 弹幕工具 ---------------- */
 
+/** 节奏抖动：难度 × 随机抖动 × 狂暴加速 —— 去除机械感 */
+function tempo(interval: number, bf: BF): number {
+  const jitter = 0.82 + rng() * 0.36;
+  const rage = bf.rage ? 0.82 : 1;
+  return interval * curDiff().rateMul * jitter * rage;
+}
+
 function every(bf: BF, key: string, interval: number, fn: () => void, first = interval) {
-  if (bf.state[key] === undefined) bf.state[key] = bf.t + first;
+  if (bf.state[key] === undefined) bf.state[key] = bf.t + tempo(first, bf);
   while (bf.state[key] <= bf.t) {
     fn();
-    bf.state[key] += interval;
+    bf.state[key] += tempo(interval, bf);
   }
 }
 
@@ -117,6 +175,7 @@ export interface EnemyDef {
 const flickererPatterns: Pattern[] = [
   { // 碎石雨
     dur: 6.5, boxW: 230, boxH: 150,
+    name: '碎石雨', hint: '从碎石间隙横穿', weight: 1, anti: 'center',
     update(bf) {
       every(bf, 'shard', 0.38, () => {
         for (let i = 0; i < 3; i++) {
@@ -131,6 +190,7 @@ const flickererPatterns: Pattern[] = [
   },
   { // 眨眼齐射
     dur: 7, boxW: 250, boxH: 140,
+    name: '眨眼齐射', hint: '黑闪后弹幕从侧面袭来', weight: 1, anti: 'edge',
     update(bf) {
       every(bf, 'blink', 1.9, () => {
         bf.flash = 0.18;
@@ -155,6 +215,7 @@ const flickererPatterns: Pattern[] = [
 const mtfPatterns: Pattern[] = [
   { // 精准射击
     dur: 6.5, boxW: 260, boxH: 140,
+    name: '精准点射', hint: '预判弹道，横向错位', weight: 1, anti: 'center',
     update(bf) {
       every(bf, 'shot', 0.55, () => {
         const from = { x: bf.soul.x + (rng() - 0.5) * 120, y: bf.box.y - 10 };
@@ -174,6 +235,7 @@ const mtfPatterns: Pattern[] = [
   },
   { // 横扫激光
     dur: 7, boxW: 320, boxH: 120,
+    name: '横扫激光', hint: '贴边让光束先过', weight: 1, anti: 'edge',
     update(bf) {
       every(bf, 'sweep', 2.4, () => {
         const dir = rng() < 0.5 ? 1 : -1;
@@ -196,6 +258,7 @@ const mtfPatterns: Pattern[] = [
 const elitePatterns: Pattern[] = [
   { // 旋转载荷
     dur: 7.5, boxW: 230, boxH: 190,
+    name: '旋转载荷', hint: '贴外圈反向走位', weight: 1, anti: 'center',
     update(bf) {
       every(bf, 'rot', 2.6, () => {
         const cx = bf.box.x + bf.box.w / 2, cy = bf.box.y + bf.box.h / 2;
@@ -217,6 +280,7 @@ const elitePatterns: Pattern[] = [
   },
   { // 榴弹
     dur: 7, boxW: 250, boxH: 160,
+    name: '榴弹轰击', hint: '远离落点标记', weight: 1, anti: 'edge',
     update(bf) {
       every(bf, 'nade', 1.5, () => {
         const tx = bf.box.x + 24 + rng() * (bf.box.w - 48);
@@ -241,6 +305,7 @@ const elitePatterns: Pattern[] = [
 const blobPatterns: Pattern[] = [
   { // 弹球
     dur: 7, boxW: 210, boxH: 190,
+    name: '弹跳增殖', hint: '贴边绕行，避免被夹', weight: 1, anti: 'center',
     init(bf) {
       for (let i = 0; i < 5; i++) {
         const a = rng() * Math.PI * 2;
@@ -266,6 +331,7 @@ const blobPatterns: Pattern[] = [
   },
   { // 螺旋
     dur: 6.5, boxW: 230, boxH: 150,
+    name: '螺旋涌流', hint: '随波谷左右微调', weight: 1, anti: 'edge',
     update(bf) {
       if (bf.state.a === undefined) bf.state.a = 0;
       every(bf, 'sp', 0.11, () => {
@@ -284,6 +350,7 @@ const blobPatterns: Pattern[] = [
 const echoPatterns: Pattern[] = [
   { // 镜像
     dur: 6.5, boxW: 220, boxH: 140,
+    name: '镜像回响', hint: '别站在自己的镜像位', weight: 1, anti: 'center',
     update(bf) {
       every(bf, 'mir', 0.75, () => {
         const mx = bf.box.x + bf.box.w - (bf.soul.x - bf.box.x);
@@ -297,6 +364,7 @@ const echoPatterns: Pattern[] = [
   },
   { // 疑问雨
     dur: 6, boxW: 240, boxH: 150,
+    name: '疑问之雨', hint: '文字缝隙间穿行', weight: 1, anti: 'edge',
     update(bf) {
       every(bf, 'w', 0.5, () => {
         bf.spawn({
@@ -314,6 +382,7 @@ const echoPatterns: Pattern[] = [
 const sigmaPatterns: Pattern[] = [
   { // 齐射横列
     dur: 7.5, boxW: 310, boxH: 130,
+    name: '齐射横列', hint: '找到队列缺口', weight: 1, anti: 'center',
     update(bf) {
       every(bf, 'row', 1.6, () => {
         const gap = 36 + rng() * (bf.box.w - 90);
@@ -334,6 +403,7 @@ const sigmaPatterns: Pattern[] = [
   },
   { // 激光网 + 榴弹
     dur: 8, boxW: 250, boxH: 170,
+    name: '激光网', hint: '红光亮起前离位', weight: 1, anti: 'edge', phase2: true,
     update(bf) {
       every(bf, 'laser', 1.15, () => {
         const x = bf.box.x + 20 + rng() * (bf.box.w - 40);
@@ -360,6 +430,7 @@ const sigmaPatterns: Pattern[] = [
   },
   { // 蓄能重弹
     dur: 7, boxW: 190, boxH: 180,
+    name: '蓄能重弹', hint: '绕着大弹跑圈', weight: 1, anti: 'center', phase2: true,
     update(bf) {
       every(bf, 'big', 2.3, () => {
         const from = { x: bf.box.x + bf.box.w / 2, y: bf.box.y - 14 };
@@ -376,6 +447,39 @@ const sigmaPatterns: Pattern[] = [
       });
     },
   },
+  { // 防暴盾阵（绿·偏导协议）
+    dur: 8, boxW: 250, boxH: 150,
+    name: '防暴盾阵', hint: '护具被劫持为偏导盾——转向弹道格挡', weight: 1, soul: 'green',
+    update(bf) {
+      // 四面八方的实弹：绿色曳光弹可格挡回收，普通弹必须用盾面挡下
+      every(bf, 'shot', 0.95, () => {
+        const side = Math.floor(rng() * 4);
+        const from = side === 0
+          ? { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 10 }
+          : side === 1
+            ? { x: bf.box.x + rng() * bf.box.w, y: bf.box.y + bf.box.h + 10 }
+            : side === 2
+              ? { x: bf.box.x - 10, y: bf.box.y + rng() * bf.box.h }
+              : { x: bf.box.x + bf.box.w + 10, y: bf.box.y + rng() * bf.box.h };
+        const v = aimed(bf, from, 175);
+        const parryable = rng() < 0.45;
+        bf.spawn({
+          x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 4,
+          color: parryable ? '#4ade80' : '#ffd93d', type: 'circle',
+          warn: 0.32, parry: parryable,
+        });
+      });
+      every(bf, 'smoke', 2.3, () => {
+        for (let i = 0; i < 4; i++) {
+          bf.spawn({
+            x: bf.box.x + 16 + rng() * (bf.box.w - 32), y: bf.box.y - 8,
+            vx: (rng() - 0.5) * 40, vy: 90 + rng() * 50,
+            r: 6, dmg: 3, color: '#9aa3ab', type: 'static', warn: 0.4, w: 12, h: 12,
+          });
+        }
+      }, 1.4);
+    },
+  },
 ];
 
 /* ---------------- 被拉伸的人（不可杀，坚持4回合） ---------------- */
@@ -383,6 +487,7 @@ const sigmaPatterns: Pattern[] = [
 const slenderPatterns: Pattern[] = [
   { // 触手
     dur: 7.5, boxW: 270, boxH: 170,
+    name: '间隙触手', hint: '紫·轨道协议：↑↓切轨躲避', weight: 1.2, soul: 'purple',
     update(bf) {
       bf.staticFx = 0.25;
       every(bf, 'tent', 1.35, () => {
@@ -412,6 +517,7 @@ const slenderPatterns: Pattern[] = [
   },
   { // 静电柱
     dur: 7, boxW: 290, boxH: 150,
+    name: '静电柱', hint: '找到空隙直线穿越', weight: 1, anti: 'center',
     update(bf) {
       bf.staticFx = 0.4;
       every(bf, 'col', 1.15, () => {
@@ -428,6 +534,7 @@ const slenderPatterns: Pattern[] = [
   },
   { // 白手
     dur: 7.5, boxW: 240, boxH: 160,
+    name: '白手', hint: '拉开距离，别被包夹', weight: 1, anti: 'edge', soul: 'purple',
     update(bf) {
       bf.staticFx = 0.3;
       every(bf, 'hand', 0.85, () => {
@@ -447,8 +554,9 @@ const slenderPatterns: Pattern[] = [
 /* ---------------- 普纽玛之影（最终Boss，坚持5回合+行动削弱） ---------------- */
 
 const shadowPatterns: Pattern[] = [
-  { // 眼环
+  { // 眼环（黄·脉冲）
     dur: 7.5, boxW: 250, boxH: 160,
+    name: '眼环', hint: '黄·脉冲协议：按 Z 击碎眼球', weight: 1, soul: 'yellow',
     update(bf) {
       every(bf, 'ring', 1.7, () => {
         const cx = bf.box.x + bf.box.w / 2, cy = bf.box.y + bf.box.h / 2;
@@ -456,7 +564,7 @@ const shadowPatterns: Pattern[] = [
         const off = rng() * Math.PI;
         for (let i = 0; i < n; i++) {
           const a = off + (i / n) * Math.PI * 2;
-          bf.spawn({ x: cx, y: cy, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120, r: 5, dmg: 4, color: '#58d6c8', type: 'circle', warn: 0.3 });
+          bf.spawn({ x: cx, y: cy, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120, r: 5, dmg: 4, color: '#58d6c8', type: 'circle', warn: 0.3, shootable: true });
         }
       });
       every(bf, 'aim', 1.3, () => {
@@ -468,6 +576,7 @@ const shadowPatterns: Pattern[] = [
   },
   { // 文字之雨
     dur: 8, boxW: 300, boxH: 150,
+    name: '文字之雨', hint: '低语间穿行', weight: 1, anti: 'edge',
     update(bf) {
       const words = ['痛', '哭', '喂', '饿', '为什么'];
       every(bf, 'word', 0.42, () => {
@@ -489,13 +598,14 @@ const shadowPatterns: Pattern[] = [
   },
   { // 万象（终阶段）
     dur: 8.5, boxW: 240, boxH: 170,
+    name: '万象', hint: '黄·脉冲协议：击碎射来的凝视', weight: 1.2, soul: 'yellow', phase2: true,
     update(bf) {
       every(bf, 'ring', 2.2, () => {
         const cx = bf.box.x + bf.box.w / 2, cy = bf.box.y + bf.box.h / 2;
         const off = rng() * Math.PI;
         for (let i = 0; i < 12; i++) {
           const a = off + (i / 12) * Math.PI * 2;
-          bf.spawn({ x: cx, y: cy, vx: Math.cos(a) * 135, vy: Math.sin(a) * 135, r: 5, dmg: 5, color: '#58d6c8', type: 'circle', warn: 0.3 });
+          bf.spawn({ x: cx, y: cy, vx: Math.cos(a) * 135, vy: Math.sin(a) * 135, r: 5, dmg: 5, color: '#58d6c8', type: 'circle', warn: 0.3, shootable: true });
         }
       });
       every(bf, 'tent', 1.9, () => {
@@ -517,6 +627,376 @@ const shadowPatterns: Pattern[] = [
     },
   },
 ];
+
+/* ============================================================
+ * 基金会释放的收容物（原著异常行动表 · 新增直面对抗战）
+ * ============================================================ */
+
+/* ---------------- SCP-096 羞怯者（青·惯性协议） ---------------- */
+
+const p096Patterns: Pattern[] = [
+  { // 呜咽波纹
+    dur: 7, boxW: 240, boxH: 150,
+    name: '呜咽波纹', hint: '青·惯性协议：静止不动即免疫', weight: 1.2, soul: 'cyan',
+    update(bf) {
+      every(bf, 'ring', 2.0, () => {
+        const cx = bf.box.x + bf.box.w / 2, cy = bf.box.y + bf.box.h / 2;
+        const off = rng() * Math.PI;
+        for (let i = 0; i < 9; i++) {
+          const a = off + (i / 9) * Math.PI * 2;
+          bf.spawn({
+            x: cx, y: cy, vx: Math.cos(a) * 95, vy: Math.sin(a) * 95,
+            r: 6, dmg: 4, color: '#58d6c8', type: 'circle', warn: 0.35, stasis: true, life: 4,
+          });
+        }
+      });
+      every(bf, 'sob', 1.5, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 10 };
+        const v = aimed(bf, from, 150);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 4, color: '#d8dce0', type: 'circle', warn: 0.3 });
+      });
+    },
+  },
+  { // 捂脸尖叫
+    dur: 7.5, boxW: 270, boxH: 150,
+    name: '捂脸尖叫', hint: '普通弹躲开，青弹静止', weight: 1, soul: 'cyan', phase2: true,
+    update(bf) {
+      every(bf, 'scream', 2.4, () => {
+        bf.flash = 0.2;
+        const cx = bf.box.x + bf.box.w / 2, cy = bf.box.y + bf.box.h / 2;
+        const off = rng() * Math.PI;
+        for (let i = 0; i < 10; i++) {
+          const a = off + (i / 10) * Math.PI * 2;
+          bf.spawn({
+            x: cx, y: cy, vx: Math.cos(a) * 140, vy: Math.sin(a) * 140,
+            r: 5, dmg: 4, color: '#e8e6dd', type: 'shard', warn: 0.42,
+          });
+        }
+      }, 1.2);
+      every(bf, 'wave', 1.1, () => {
+        const rows = [0.25, 0.5, 0.75];
+        const ry = rows[Math.floor(rng() * rows.length)];
+        for (let x = 8; x < bf.box.w; x += 30) {
+          bf.spawn({
+            x: bf.box.x + x, y: bf.box.y + bf.box.h * ry,
+            vx: 0, vy: 0, r: 6, dmg: 4, color: '#58d6c8', type: 'circle',
+            warn: 0.5, stasis: true, life: 0.9,
+          });
+        }
+      });
+    },
+  },
+  { // 长臂扑击
+    dur: 6.5, boxW: 280, boxH: 140,
+    name: '长臂扑击', hint: '贴边绕行，预判落点', weight: 1, anti: 'center', soul: 'cyan',
+    update(bf) {
+      every(bf, 'lunge', 1.4, () => {
+        const from = { x: bf.box.x + (rng() < 0.5 ? -8 : bf.box.w + 8), y: bf.box.y + 20 + rng() * (bf.box.h - 40) };
+        const v = aimed(bf, from, 195);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 7, dmg: 4, color: '#d8dce0', type: 'hand', warn: 0.35 });
+      });
+      every(bf, 'drift', 0.9, () => {
+        bf.spawn({
+          x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y - 10,
+          vx: (rng() - 0.5) * 30, vy: 80 + rng() * 40,
+          r: 5, dmg: 3, color: '#58d6c8', type: 'circle', warn: 0.3, stasis: true,
+        });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-1048 造物熊（黄·脉冲协议） ---------------- */
+
+const bearPatterns: Pattern[] = [
+  { // 熊潮
+    dur: 7, boxW: 280, boxH: 140,
+    name: '熊潮', hint: '黄·脉冲协议：按 Z 击碎扑来的熊', weight: 1.2, soul: 'yellow',
+    update(bf) {
+      every(bf, 'row', 1.35, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        const y = bf.box.y + 18 + rng() * (bf.box.h - 36);
+        for (let i = 0; i < 3; i++) {
+          bf.spawn({
+            x: dir > 0 ? bf.box.x - 14 - i * 34 : bf.box.x + bf.box.w + 14 + i * 34,
+            y, vx: dir * 88, vy: 0,
+            r: 8, dmg: 4, color: '#e8e6dd', type: 'circle', warn: 0.3, shootable: true, hpB: 1, life: 6,
+          });
+        }
+      });
+    },
+  },
+  { // 耳语造物
+    dur: 7, boxW: 260, boxH: 150,
+    name: '耳语造物', hint: '优先击碎白色目标', weight: 1, soul: 'yellow',
+    update(bf) {
+      every(bf, 'build', 1.7, () => {
+        const from = { x: bf.box.x + 20 + rng() * (bf.box.w - 40), y: bf.box.y - 10 };
+        const v = aimed(bf, from, 120);
+        bf.spawn({
+          x: from.x, y: from.y, vx: v.vx, vy: v.vy,
+          r: 9, dmg: 4, color: '#e8e6dd', type: 'orb', warn: 0.4, shootable: true, hpB: 2, life: 7,
+        });
+      });
+      every(bf, 'shard', 0.55, () => {
+        const a = rng() * Math.PI * 2;
+        bf.spawn({
+          x: bf.box.x + bf.box.w / 2, y: bf.box.y + bf.box.h / 2,
+          vx: Math.cos(a) * 150, vy: Math.sin(a) * 150,
+          r: 4, dmg: 3, color: '#b08a62', type: 'shard', warn: 0.2,
+        });
+      });
+    },
+  },
+  { // 巨熊
+    dur: 7.5, boxW: 300, boxH: 150,
+    name: '巨熊', hint: '集火大目标，碎它', weight: 1, soul: 'yellow', phase2: true,
+    update(bf) {
+      every(bf, 'big', 3.0, () => {
+        const from = { x: rng() < 0.5 ? bf.box.x - 16 : bf.box.x + bf.box.w + 16, y: bf.box.y + bf.box.h * (0.3 + rng() * 0.4) };
+        const v = aimed(bf, from, 62);
+        bf.spawn({
+          x: from.x, y: from.y, vx: v.vx, vy: v.vy,
+          r: 15, dmg: 5, color: '#e8e6dd', type: 'orb', warn: 0.5, shootable: true, hpB: 4, life: 9,
+        });
+      }, 1.0);
+      every(bf, 'rain', 0.7, () => {
+        bf.spawn({
+          x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y - 10,
+          vx: 0, vy: 120 + rng() * 60, r: 4, dmg: 3, color: '#b08a62', type: 'shard', warn: 0.25,
+        });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-610 感染体（绿·偏导协议） ---------------- */
+
+const fleshPatterns: Pattern[] = [
+  { // 肉弹吐息
+    dur: 7, boxW: 260, boxH: 150,
+    name: '肉弹吐息', hint: '绿·偏导协议：盾面挡住绿色肉弹回血', weight: 1.2, soul: 'green',
+    update(bf) {
+      every(bf, 'spit', 1.15, () => {
+        const side = Math.floor(rng() * 4);
+        const from = side === 0
+          ? { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 10 }
+          : side === 1
+            ? { x: bf.box.x + rng() * bf.box.w, y: bf.box.y + bf.box.h + 10 }
+            : side === 2
+              ? { x: bf.box.x - 10, y: bf.box.y + rng() * bf.box.h }
+              : { x: bf.box.x + bf.box.w + 10, y: bf.box.y + rng() * bf.box.h };
+        const v = aimed(bf, from, 155);
+        const parryable = rng() < 0.5;
+        bf.spawn({
+          x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 6, dmg: 3,
+          color: parryable ? '#4ade80' : '#a8323c', type: 'circle',
+          warn: 0.35, parry: parryable,
+        });
+      });
+    },
+  },
+  { // 腐潮推进
+    dur: 7.5, boxW: 280, boxH: 150,
+    name: '腐潮推进', hint: '边格挡边向安全侧移动', weight: 1, soul: 'green', phase2: true,
+    update(bf) {
+      every(bf, 'tide', 1.9, () => {
+        const gap = 30 + rng() * (bf.box.w - 110);
+        for (let x = 6; x < bf.box.w; x += 24) {
+          if (Math.abs(x - gap) < 38) continue;
+          bf.spawn({
+            x: bf.box.x + x, y: bf.box.y - 8, vx: 0, vy: 135,
+            r: 7, dmg: 4, color: '#a8323c', type: 'circle', warn: 0.45, life: 4,
+          });
+        }
+      });
+      every(bf, 'drip', 1.0, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 10 };
+        const v = aimed(bf, from, 140);
+        bf.spawn({
+          x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 6, dmg: 3,
+          color: '#4ade80', type: 'circle', warn: 0.3, parry: true,
+        });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-3199 非人（蓝·锚定协议） ---------------- */
+
+const eggPatterns: Pattern[] = [
+  { // 卵阵横扫
+    dur: 7, boxW: 300, boxH: 150,
+    name: '卵阵横扫', hint: '蓝·锚定协议：Z 跳过贴地扫描', weight: 1.2, soul: 'blue',
+    update(bf) {
+      every(bf, 'sweep', 1.8, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        bf.spawn({
+          x: dir > 0 ? bf.box.x : bf.box.x + bf.box.w,
+          y: bf.box.y + bf.box.h - 14, vx: dir * 150, vy: 0,
+          r: 13, dmg: 4, color: '#e2b13c', type: 'beam', w: 26, h: 26, warn: 0.5, life: 4, floor: true,
+        });
+      });
+      every(bf, 'peck', 1.2, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 10 };
+        const v = aimed(bf, from, 170);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 3, color: '#d8dce0', type: 'circle', warn: 0.25 });
+      });
+    },
+  },
+  { // 孵化阵雨
+    dur: 7.5, boxW: 280, boxH: 160,
+    name: '孵化阵雨', hint: '落卵间落脚，扫描时起跳', weight: 1, soul: 'blue', phase2: true,
+    update(bf) {
+      every(bf, 'fall', 0.85, () => {
+        bf.spawn({
+          x: bf.box.x + 12 + rng() * (bf.box.w - 24), y: bf.box.y - 10,
+          vx: 0, vy: 130 + rng() * 60, r: 5, dmg: 3, color: '#d8dce0', type: 'circle', warn: 0.3,
+        });
+      });
+      every(bf, 'sweep', 2.1, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        bf.spawn({
+          x: dir > 0 ? bf.box.x : bf.box.x + bf.box.w,
+          y: bf.box.y + bf.box.h - 14, vx: dir * 165, vy: 0,
+          r: 13, dmg: 4, color: '#e2b13c', type: 'beam', w: 26, h: 26, warn: 0.55, life: 4, floor: true,
+        });
+      }, 1.3);
+    },
+  },
+  { // 长臂横扫
+    dur: 7, boxW: 320, boxH: 140,
+    name: '长臂横扫', hint: '看清臂影再起跳', weight: 1, soul: 'blue',
+    update(bf) {
+      every(bf, 'arm', 2.3, () => {
+        const warnLong = rng() < 0.4;
+        bf.spawn({
+          x: bf.box.x + bf.box.w / 2, y: bf.box.y + bf.box.h - 12, vx: 0, vy: 0,
+          r: 15, dmg: 5, color: '#c8a03a', type: 'beam', w: bf.box.w, h: 22,
+          warn: warnLong ? 0.85 : 0.55, life: 0.55, floor: true, angle: 0,
+        });
+      });
+      every(bf, 'flap', 1.05, () => {
+        const from = { x: bf.box.x + (rng() < 0.5 ? 8 : bf.box.w - 8), y: bf.box.y + 14 + rng() * 30 };
+        const v = aimed(bf, from, 175);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 3, color: '#e2b13c', type: 'shard', warn: 0.22 });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-1440 无处老人（红 · 不可杀） ---------------- */
+
+const oldmanPatterns: Pattern[] = [
+  { // 虚空骨牌
+    dur: 6.5, boxW: 260, boxH: 150,
+    name: '虚空骨牌', hint: '牌面之间穿行', weight: 1.2, anti: 'center',
+    update(bf) {
+      every(bf, 'card', 0.75, () => {
+        bf.spawn({
+          x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y - 12,
+          vx: (rng() - 0.5) * 40, vy: 105 + rng() * 55,
+          r: 8, dmg: 3, color: rng() < 0.5 ? '#e8e6dd' : '#c8a03a', type: 'word',
+          word: rng() < 0.5 ? '牌' : '终', warn: 0.25,
+        });
+      });
+    },
+  },
+  { // 崩解之风
+    dur: 7, boxW: 300, boxH: 140,
+    name: '崩解之风', hint: '顺着风走，别逆行', weight: 1, anti: 'edge', phase2: true,
+    update(bf) {
+      every(bf, 'gust', 1.5, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        const gapY = bf.box.y + 20 + rng() * (bf.box.h - 40);
+        for (let i = 0; i < 7; i++) {
+          bf.spawn({
+            x: dir > 0 ? bf.box.x - 10 - i * 26 : bf.box.x + bf.box.w + 10 + i * 26,
+            y: gapY + (rng() - 0.5) * 90,
+            vx: dir * 170, vy: (rng() - 0.5) * 24,
+            r: 5, dmg: 3, color: '#9aa3ab', type: 'shard', warn: 0.3, life: 4,
+          });
+        }
+      });
+      every(bf, 'crumb', 0.5, () => {
+        bf.spawn({
+          x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 8,
+          vx: 0, vy: 95 + rng() * 40, r: 4, dmg: 2, color: '#6b543f', type: 'shard', warn: 0.2,
+        });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-682 不灭孽蜥（蓝·锚定协议 · 不可杀） ---------------- */
+
+const p682Patterns: Pattern[] = [
+  { // 巨躯冲撞
+    dur: 7, boxW: 320, boxH: 150,
+    name: '巨躯冲撞', hint: '蓝·锚定协议：跳过它的冲撞', weight: 1.2, soul: 'blue',
+    update(bf) {
+      every(bf, 'charge', 2.0, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        bf.spawn({
+          x: dir > 0 ? bf.box.x : bf.box.x + bf.box.w,
+          y: bf.box.y + bf.box.h - 18, vx: dir * 195, vy: 0,
+          r: 17, dmg: 5, color: '#4a7d3a', type: 'beam', w: 34, h: 34, warn: 0.6, life: 4, floor: true,
+        });
+        for (let i = 0; i < 3; i++) {
+          bf.spawn({
+            x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 10,
+            vx: (rng() - 0.5) * 60, vy: 110 + rng() * 50,
+            r: 5, dmg: 4, color: '#6f9e50', type: 'shard', warn: 0.3,
+          });
+        }
+      });
+    },
+  },
+  { // 尾鞭横扫
+    dur: 7.5, boxW: 300, boxH: 150,
+    name: '尾鞭横扫', hint: '看尾影节奏，卡时机起跳', weight: 1, soul: 'blue',
+    update(bf) {
+      every(bf, 'tail', 1.6, () => {
+        const from = rng() < 0.5 ? -14 : 14;
+        bf.spawn({
+          x: bf.box.x + bf.box.w / 2 + from, y: bf.box.y + bf.box.h - 12, vx: 0, vy: 0,
+          r: 14, dmg: 5, color: '#4a7d3a', type: 'beam', w: bf.box.w * 0.9, h: 20,
+          warn: 0.7, life: 0.5, floor: true, angle: 0,
+        });
+      });
+      every(bf, 'acid', 1.0, () => {
+        bf.spawn({
+          x: bf.box.x + 12 + rng() * (bf.box.w - 24), y: bf.box.y - 10,
+          vx: 0, vy: 140 + rng() * 50, r: 6, dmg: 4, color: '#a8c83c', type: 'orb', warn: 0.3,
+        });
+      });
+    },
+  },
+  { // 酸液倾泻
+    dur: 7, boxW: 280, boxH: 160,
+    name: '酸液倾泻', hint: '落点之间落脚，震波贴地——跳', weight: 1, soul: 'blue', phase2: true,
+    update(bf) {
+      every(bf, 'pour', 0.6, () => {
+        bf.spawn({
+          x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y - 10,
+          vx: (rng() - 0.5) * 30, vy: 150 + rng() * 60,
+          r: 5, dmg: 4, color: '#a8c83c', type: 'circle', warn: 0.22,
+        });
+      });
+      every(bf, 'quake', 2.4, () => {
+        for (let x = 8; x < bf.box.w; x += 40) {
+          bf.spawn({
+            x: bf.box.x + x, y: bf.box.y + bf.box.h - 12, vx: 0, vy: 0,
+            r: 12, dmg: 4, color: '#6f9e50', type: 'beam', w: 24, h: 24,
+            warn: 0.6, life: 0.7, floor: true, angle: 0,
+          });
+        }
+      }, 1.4);
+    },
+  },
+];
+
+
 
 /* ============================================================
  * 敌人注册表
@@ -708,6 +1188,158 @@ export const ENEMIES: Record<string, EnemyDef> = {
     onSpareText: '',
     onKillText: '',
   },
+
+  /* ============ 基金会释放的收容物（原著异常行动表） ============ */
+
+  scp096: {
+    id: 'scp096', name: '羞怯者（SCP-096）', hp: 999, atk: 4, def: 99,
+    sprite: 'b_096', yoff: 6,
+    checkText: 'SCP-096 —— 羞怯者。ATK 4。看到它脸的人，无论在哪里，它都会到来。它现在还没有"看到"你。保持这样。它注入的惯性协议：青色弹幕只在你移动时命中你。',
+    flavor: [
+      '它坐在地上，双手捂着脸。',
+      '呜咽声在隧道里来回撞。不要停下来听。',
+      '它的身体在抽搐。捂着脸的指缝里……什么都看不见。',
+      '别看。别看它的脸。',
+    ],
+    talk: ['呜……', '（呜咽）', '（不要看）', '……'],
+    spareAt: 3,
+    acts: [
+      { name: '移开视线', id: 'lookaway', run: (e) => { e.pacified++; return '你把视线钉在它的膝盖上。呜咽轻了半度。'; } },
+      { name: '捂住耳朵', id: 'ears', run: (e) => { e.pacified++; return '你捂住耳朵。世界安静了——你差点忘了这是护具的功劳。'; } },
+      { name: '缓慢后退', id: 'back', run: (e) => {
+        if (e.pacified >= 2) { e.pacified++; return '你用脚跟一寸一寸地退。它没有抬头。'; }
+        return '你退了半步——太快了。它的呜咽变了调。先移开视线。';
+      } },
+    ],
+    patterns: p096Patterns,
+    noKill: true,
+    dust: '#d8dce0',
+    onSpareText: '哭声停了。它把自己蜷得更紧，好像全世界都不存在——包括你。',
+    onKillText: '',
+  },
+  scp1048: {
+    id: 'scp1048', name: '造物熊（SCP-1048）', hp: 42, atk: 3, def: 0,
+    sprite: 'b_bear',
+    checkText: 'SCP-1048 —— 会建造的小熊。ATK 3。它只是想造朋友。它用的材料……最好别细想。它劫持了你的认知核心：黄色脉冲协议，按 Z 击碎扑来的造物。',
+    flavor: [
+      '它抱着一只小熊。小熊的眼睛是……纽扣。',
+      '它在用剩下的材料做新的东西。',
+      '它朝你举起了它的造物。',
+      '熊的关节发出咔哒声。',
+    ],
+    talk: ['（咔哒）', '（它歪了歪头）', '（它递过来一只熊）', '……'],
+    spareAt: 3,
+    acts: [
+      { name: '举枪威慑', id: 'aim', run: (e) => { e.pacified++; return '你抬起了臂刃。它停下手里的活，歪了歪头。'; } },
+      { name: '保持静止', id: 'still', run: (e) => { e.pacified++; return '你一动不动。它失去了兴趣，转回去摆弄材料。'; } },
+      { name: '递出白纸', id: 'paper', run: (e) => {
+        if (e.pacified >= 1) { e.pacified++; return '你从档案里抽出一张白纸递过去。它接住了。它开始折——一只新的熊。不需要材料的熊。'; }
+        return '它没接。它还不确定你是不是朋友。先保持静止。';
+      } },
+    ],
+    patterns: bearPatterns,
+    dust: '#e8e6dd',
+    onSpareText: '它带着造物们退进货架深处。临走前，它放下了一只没有眼睛的小熊——像礼物，又像警告。',
+    onKillText: '熊群散了一地棉花和纽扣。你听到暗处传来更多咔哒声。',
+  },
+  scp610: {
+    id: 'scp610', name: '腐肉之憎（SCP-610）', hp: 34, atk: 3, def: 1,
+    sprite: 'b_flesh', yoff: 4,
+    checkText: 'SCP-610 感染体 —— 「厌恶肉类」。ATK 3 DEF 1。热、腐烂、同化。样品被散布于多个主要城市——GOC 把扩散压在了边缘。它的孢子劫持了护具：绿色偏导协议，转向格挡弹幕。',
+    flavor: [
+      '肉块在扩张。它对新的一点兴趣都没有。',
+      '一张嘴在肉褶里张开，又合上。',
+      '热气带着腐味。护具的滤芯在报警。',
+      '它在模仿吞咽。',
+    ],
+    talk: ['（湿响）', '（肉褶开合）', '（没有声音，只有蠕动）', '……'],
+    spareAt: 4,
+    acts: [
+      { name: '后退半步', id: 'step', run: (e) => { e.pacified++; return '你退了半步。肉潮的前沿停顿了一瞬。'; } },
+      { name: '护具强光', id: 'light', run: (e) => { e.pacified++; return '你把护具的泛光开到最大。肉的表面滋滋作响，缩了回去。'; } },
+      { name: '高频振动', id: 'vib', run: (e) => {
+        if (e.pacified >= 2) { e.pacified++; return '护具发出高频嗡鸣。肉块像被烫到一样卷了起来。'; }
+        return '振动让它躁动起来。还不够。先用强光。';
+      } },
+    ],
+    patterns: fleshPatterns,
+    dust: '#a8323c',
+    onSpareText: '肉潮让开了一条窄路——不，它只是对你失去了兴趣。',
+    onKillText: '肉块瘫了下去，冒出一股白烟。更多的还在暗处蠕动。',
+  },
+  scp3199: {
+    id: 'scp3199', name: '非人（SCP-3199）', hp: 55, atk: 4, def: 1,
+    sprite: 'b_egg', yoff: 10,
+    checkText: 'SCP-3199 —— 非人类。ATK 4 DEF 1。它以惊人速度繁殖，蛋被空投到了「几乎任何地方」。它的引力场劫持了护具：蓝色锚定协议，Z 跳跃。',
+    flavor: [
+      '蛋壳在它脚下裂开。',
+      '它的关节弯向不该弯的方向。',
+      '它在呕吐出一枚新的卵。',
+      '湿漉漉的咯咯声。',
+    ],
+    talk: ['（咯咯）', '（蛋壳碎裂）', '（它在孵化）', '……'],
+    spareAt: 3,
+    acts: [
+      { name: '保持距离', id: 'keep', run: (e) => { e.pacified++; return '你拉开距离。它没有追——它更在意自己的卵。'; } },
+      { name: '绕开卵壳', id: 'avoid', run: (e) => {
+        if (e.pacified >= 1) { e.pacified++; return '你小心地绕开每一枚卵。它的敌意降了下去——你尊重了它的巢。'; }
+        return '你差点踩碎一枚卵。它嘶鸣起来。先拉开距离。';
+      } },
+    ],
+    patterns: eggPatterns,
+    dust: '#d8dce0',
+    onSpareText: '它把卵拢到身后，退进了礁石缝里。海浪盖过了咯咯声。',
+    onKillText: '它瘫成一滩粘液和碎壳。剩下的卵还在……安静地孵化。',
+  },
+  scp1440: {
+    id: 'scp1440', name: '无处老人（SCP-1440）', hp: 999, atk: 4, def: 99,
+    sprite: 'b_oldman', yoff: 4,
+    checkText: 'SCP-1440 —— 无处老人。ATK 4。死亡不敢收留他，他走过的土地归于虚无。基金会在难民营之间运送他……现在他自己走到了这里。他只想找个人打牌。',
+    flavor: [
+      '他从虚空中来。他走的每一步，脚下的路都在崩解。',
+      '他把一副骨牌摊在膝盖上。',
+      '「来一局？」他问。',
+      '死亡们不敢收他，大地不肯载他。',
+    ],
+    talk: ['「陪我打一局吧。」', '「我到过很多地方。都没了。」', '「不是我的错。」', '「你们都会走的。」'],
+    spareAt: 3,
+    acts: [
+      { name: '陪他打一局', id: 'play', run: (e) => { e.pacified++; return '你抽出一张牌。他的眼睛亮了一下。'; } },
+      { name: '听他讲述', id: 'listen', run: (e) => { e.pacified++; return '他说起他见过的城市。声音很轻，像怕吵醒什么。'; } },
+      { name: '婉拒赌注', id: 'refuse', run: (e) => {
+        if (e.pacified >= 2) { e.pacified++; return '「不赌命。」你说。他点点头，好像这正是他等待的回答。'; }
+        return '「现在还不到拒绝的时候。」他摆了摆手。';
+      } },
+    ],
+    patterns: oldmanPatterns,
+    noKill: true,
+    dust: '#9aa3ab',
+    onSpareText: '他收起骨牌，站起身。「谢谢你，」他说，「你是第一个不害怕输的人。」他向东走去——你祈祷东边没有活人。',
+    onKillText: '',
+  },
+  scp682: {
+    id: 'scp682', name: '不灭孽蜥（SCP-682）', hp: 999, atk: 5, def: 99,
+    sprite: 'b_682', yoff: 26,
+    checkText: 'SCP-682 —— 不灭孽蜥。ATK 5。基金会亲手放走了它。它恨所有活物——但你现在不算活物，甚至不算物。它的质量场劫持了护具：蓝色锚定协议。坚持到它失去兴趣。',
+    flavor: [
+      '它身上的伤口正在愈合。慢，但在愈合。',
+      'GOC 的炮火在它背上炸开。它连头都没回。',
+      '它的眼睛——一只巨大的、疲惫的眼睛——扫过你。',
+      '它闻了闻。然后失去了兴趣。',
+    ],
+    talk: ['（低频咆哮）', '（它记得人类）', '（不值得张嘴）', '……'],
+    spareAt: 999,
+    acts: [
+      { name: '观察', id: 'watch', run: () => '你在插叙里见过它——它撕开的不只是收容间。现在它就在你面前。' },
+      { name: '保持静止', id: 'still', run: () => '你停在原地。对它来说，你连开胃菜都算不上。' },
+      { name: '指向海面', id: 'sea', run: () => '你朝海的方向偏了偏头。远处 GOC 舰队正在逼近。它注意到了。' },
+    ],
+    patterns: p682Patterns,
+    noKill: true,
+    dust: '#4a7d3a',
+    onSpareText: '',
+    onKillText: '',
+  },
 };
 
 /** 随机遇敌池 */
@@ -715,8 +1347,9 @@ export const POOLS: Record<string, string[]> = {
   wild: ['flickerer', 'blob'],
   wildDeep: ['flickerer', 'blob', 'mtf'],
   town: ['blob', 'echo'],
-  tunnel: ['flickerer', 'flickerer'],
+  tunnel: ['flickerer', 'blob'],
   city: ['echo', 'blob', 'elite'],
+  market: ['echo', 'scp610'],
   coast: ['elite', 'mtf'],
   deep: ['flickerer', 'echo', 'elite'],
 };
@@ -726,7 +1359,10 @@ export function pickFlavor(list: string[]): string {
 }
 
 export function enemyCount(id: string): number {
-  const c: Record<string, number> = { flickerer: 1, blob: 1, mtf: 2, elite: 2, echo: 1, sigma: 1, slender: 1, shadow: 1 };
+  const c: Record<string, number> = {
+    flickerer: 1, blob: 1, mtf: 2, elite: 2, echo: 1, sigma: 1, slender: 1, shadow: 1,
+    scp096: 1, scp1048: 1, scp610: 2, scp3199: 1, scp1440: 1, scp682: 1,
+  };
   return c[id] || 1;
 }
 

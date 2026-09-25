@@ -6,7 +6,8 @@
 import {
   Scene, EngineCtrl, Input, G, setG, resetG, newGame, PAL, W, H, drawText, clamp, rng,
   loadSave, hasAnySave, loadCfg, CFG, readMeta, writeMeta, Meta, saveCfg,
-  registerBlip, registerSfxHooks, Timer, drawPanel, drawRule, drawCRT,
+  registerBlip, registerSfxHooks, Timer, drawPanel, drawRule, drawCRT, wrapText,
+  DIFFS, curDiff, isStory, playerName, sfxMenu, sfxDeny,
 } from './core';
 import { initSprites, SPR, drawSprite } from './sprites';
 import { initTiles } from './tiles';
@@ -50,7 +51,8 @@ class TitleScene implements Scene {
       const o = this.opts[this.sel];
       if (o.id === 'new') {
         resetG();
-        this.eng.startGame('boot');
+        // 新流程：命名（彩蛋） → 难度/剧情模式 → 序章
+        this.eng.push(new NameScene(this.eng));
       } else if (o.id === 'continue') {
         const sv = loadSave();
         if (sv) {
@@ -177,7 +179,12 @@ class HelpScene implements Scene {
     const notes: [string, string][] = [
       ['战斗', '战斗·行动·物品·仁慈。用「行动」化解敌意，名字变黄后即可饶恕。'],
       ['', '杀与不杀，都会被记住——饶恕会提升「意志」，生命上限随之增长。'],
+      ['意图', '选单阶段会预告敌人下一招与应对提示——看仔细再选。'],
+      ['灵魂协议', '敌人可能劫持你的认知核心（SOUL）——红自由/黄脉冲/蓝跳跃/'],
+      ['', '绿格挡/紫轨道/青静止。你无法自行切换，只能适应。'],
       ['序章', '没有护具时：没有武器，没有过滤。被看见就是死。'],
+      ['难度', '开局可选简单/普通/困难；简单模式弹幕更疏、驯服更快。'],
+      ['剧情模式', '自动对话/选择/战斗（含自动躲避）。菜单·系统页可随时开关。'],
       ['插叙', '有些故事不属于威尔逊。轮到别人讲故事时，你自会知道。'],
       ['存档', '发光的终端（记录点）：全回复 + 存档 + 充满能量。'],
       ['能量/精神', '认知过滤与冲刺消耗能量；精神过低会产生幻觉。'],
@@ -239,6 +246,10 @@ class GameOverScene implements Scene {
     drawText(g, '皮特罗·威尔逊', W / 2 - 72, 250, PAL.uiDim, 14);
     drawText(g, '还不能在这里停下。', W / 2 - 87, 276, PAL.ui, 18, true);
     drawText(g, '世界还欠你一个答案。', W / 2 - 87, 306, PAL.suit, 14);
+    const diff = curDiff();
+    if (diff !== undefined && G.flags?.difficulty) {
+      drawText(g, `难度：${diff.label}${isStory() ? ' · 剧情模式' : ''}`, W / 2 - 80, 326, PAL.uiDim, 12);
+    }
     if (this.t > 1.2) {
       const blink = Math.floor(this.t * 2) % 2 === 0;
       if (blink) {
@@ -293,7 +304,7 @@ class EndingScene implements Scene {
       );
     } else {
       this.lines.push(
-        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 17 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
+        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 21 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
       );
     }
     this.lines.push({ text: '—— 结局 A · 为什么 ——', color: PAL.suit, big: true });
@@ -318,16 +329,15 @@ class EndingScene implements Scene {
       if (Input.pressed('confirm')) {
         sfx('confirm');
         this.idx++;
-        if (this.idx >= this.lines.length) {
-          this.phase = 'credits';
-          this.creditsT = 0;
-          playMusic(this.id === 'A' ? 'endA' : 'endB');
-          const meta: Meta = readMeta();
-          if (this.id === 'A') meta.endedA = true; else meta.endedB = true;
-          if (this.isTrue) meta.trueEnd = true;
-          writeMeta(meta);
-          G.flags['ended'] = this.id;
-        }
+        if (this.idx >= this.lines.length) this.toCredits();
+        return;
+      }
+      // 剧情模式：结局文本自动推进
+      if (isStory() && this.t > 4.2) {
+        sfx('confirm');
+        this.idx++;
+        if (this.idx >= this.lines.length) this.toCredits();
+        else this.t = 0;
       }
     } else if (this.phase === 'credits') {
       this.creditsT += dt;
@@ -335,6 +345,17 @@ class EndingScene implements Scene {
         this.eng.toTitle();
       }
     }
+  }
+
+  private toCredits() {
+    this.phase = 'credits';
+    this.creditsT = 0;
+    playMusic(this.id === 'A' ? 'endA' : 'endB');
+    const meta: Meta = readMeta();
+    if (this.id === 'A') meta.endedA = true; else meta.endedB = true;
+    if (this.isTrue) meta.trueEnd = true;
+    writeMeta(meta);
+    G.flags['ended'] = this.id;
   }
 
   draw(g: CanvasRenderingContext2D) {
@@ -421,6 +442,307 @@ class EndingScene implements Scene {
         drawText(g, '◆ 真相档案「为什么」已解锁 ◆', W / 2 - 110, 30, PAL.cyan, 12, true);
       }
     }
+    drawCRT(g, this.t);
+  }
+}
+
+/* ============================================================
+ * 命名画面（Undertale 式 · 输入特定名字触发彩蛋）
+ * ============================================================ */
+
+interface NameEgg { keys: string[]; type: 'deny' | 'warn' | 'flavor'; text: string; }
+
+const NAME_EGGS: NameEgg[] = [
+  { keys: ['579'], type: 'deny', text: '【数据删除】这个名字无法被注册。请重新输入。' },
+  { keys: ['O5', 'o5'], type: 'deny', text: 'O5 议会不会批准你的注册。换一个。' },
+  { keys: ['普纽玛', 'PNEUMA', 'pneuma'], type: 'warn', text: '这个名字会引来注视。真的要用吗？' },
+  { keys: ['055'], type: 'flavor', text: '你输入了什么？……算了，反正也没有人能记住它。就用这个吧。（还是说，你刚才输入的是别的什么？）' },
+  { keys: ['皮特罗', '威尔逊', 'PIETRO', 'WILSON', 'pietro', 'wilson'], type: 'flavor', text: '……这就是你的名字。别弄丢了。' },
+  { keys: ['Tanhony', 'tanhony'], type: 'flavor', text: '原作者的名字。她会同意你这么做的。' },
+  { keys: ['为什么', 'WHY', 'why', 'Why'], type: 'flavor', text: '……这个问题值得用一整场旅途来回答。带上它。' },
+  { keys: ['Frisk', 'Chara', '查拉', 'Kris', 'frisk', 'chara'], type: 'flavor', text: '那会是另一个完全不同的故事。但护具不挑人。' },
+  { keys: ['Sans', 'Papyrus', '帕派瑞斯', '安黛因', 'Undyne', 'sans'], type: 'flavor', text: '在这个宇宙，他们只是档案里的编号。' },
+  { keys: ['Gears', '吉尔斯', 'gears'], type: 'flavor', text: '他辞职了。在他知道答案之前。' },
+  { keys: ['682'], type: 'flavor', text: '它会把这个当成侮辱，然后记住一万年。' },
+  { keys: ['玛丽亚', 'Maria', 'maria'], type: 'flavor', text: '她已经讲完了她的故事。现在轮到你了。' },
+  { keys: ['Zeta', 'Sigma', 'zeta', 'sigma'], type: 'flavor', text: '这支部队不再接受注册。' },
+  { keys: ['096'], type: 'flavor', text: '别看它的脸。' },
+  { keys: ['5000', 'SCP-5000'], type: 'flavor', text: '就是你正穿着的东西。' },
+  { keys: ['1437'], type: 'flavor', text: '井还在。井一直都在。' },
+];
+
+const NAME_GRID_ZH = [
+  '皮特罗威尔逊为什么名代号',
+  '你我他她它谁哪呀吗啊哦哈',
+  '怪奇暗夜星辰黎晓风雨雪月',
+  '炎冰光电磁核灵幻梦醒灭生',
+  '有意志勇士心灵魂枪盾甲石',
+  '火水金木土空真善爱恨生死',
+];
+const NAME_GRID_EN = [
+  'ABCDEFGHI',
+  'JKLMNOPQR',
+  'STUVWXYZ',
+];
+const NAME_GRID_NUM = [
+  '0123456789?!',
+  '.-+~♥★',
+];
+
+class NameScene implements Scene {
+  t = 0;
+  page: 0 | 1 | 2 = 0;           // 0中文 1英文 2数字
+  gx = 0; gy = 0;
+  name = '';
+  /* 子阶段：grid 输入 / egg 彩蛋 / warn 二次确认 / final 最终确认 / deny 拒绝 */
+  sub: 'grid' | 'egg' | 'warn' | 'final' | 'deny' = 'grid';
+  eggText = '';
+  pendingEgg: NameEgg | null = null;
+  eggT = 0;
+
+  constructor(private eng: Engine) {}
+
+  private grid(): string[] {
+    return this.page === 0 ? NAME_GRID_ZH : this.page === 1 ? NAME_GRID_EN : NAME_GRID_NUM;
+  }
+
+  update(dt: number) {
+    this.t += dt;
+    this.eggT += dt;
+
+    if (this.sub === 'grid') {
+      const rows = this.grid();
+      const cols = rows[0].length;
+      if (Input.pressed('up')) { this.gy = (this.gy + rows.length - 1) % rows.length; sfxMenu(); }
+      if (Input.pressed('down')) { this.gy = (this.gy + 1) % rows.length; sfxMenu(); }
+      if (Input.pressed('left')) { this.gx = (this.gx + cols - 1) % cols; sfxMenu(); }
+      if (Input.pressed('right')) { this.gx = (this.gx + 1) % cols; sfxMenu(); }
+      if (Input.pressed('cancel')) { this.name = this.name.slice(0, -1); sfx('cancel'); }
+      if (Input.pressed('menu')) { this.page = ((this.page + 1) % 3) as 0 | 1 | 2; this.gx = 0; this.gy = 0; sfx('menu'); }
+      if (Input.pressed('confirm')) {
+        const ch = rows[this.gy][this.gx];
+        if (this.name.length < 8) { this.name += ch; sfx('blip'); }
+        else sfxDeny();
+      }
+      if (Input.pressed('filter')) this.tryConfirm();
+    } else {
+      const shown = Math.min(this.eggText.length, Math.floor(this.eggT * 34));
+      if (shown >= this.eggText.length && Input.pressed('confirm')) {
+        sfx('confirm');
+        if (this.sub === 'deny') { this.sub = 'grid'; this.eggT = 0; return; }
+        if (this.sub === 'egg' || this.sub === 'warn') { this.sub = 'final'; this.eggT = 0; this.eggText = `「${this.name}」。就用这个名字吗？`; return; }
+        if (this.sub === 'final') {
+          G.flags.playerName = this.name;
+          this.eng.push(new DifficultyScene(this.eng));
+          return;
+        }
+      }
+      if (Input.pressed('cancel') && this.sub !== 'deny') {
+        this.sub = 'grid'; this.eggT = 0; sfx('cancel');
+      }
+    }
+  }
+
+  private tryConfirm() {
+    if (!this.name) {
+      this.eggText = '护具需要一个名字。哪怕不是你的。';
+      this.sub = 'deny'; this.eggT = 0;
+      sfxDeny();
+      return;
+    }
+    const egg = NAME_EGGS.find((e) => e.keys.includes(this.name));
+    if (egg) {
+      this.pendingEgg = egg;
+      this.eggText = egg.text;
+      this.sub = egg.type === 'deny' ? 'deny' : (egg.type === 'warn' ? 'warn' : 'egg');
+      this.eggT = 0;
+      if (egg.type === 'deny') sfxDeny();
+      else sfx('save');
+    } else {
+      this.eggText = `「${this.name}」。就用这个名字吗？`;
+      this.sub = 'final'; this.eggT = 0;
+      sfx('confirm');
+    }
+  }
+
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = '#020304';
+    g.fillRect(0, 0, W, H);
+    const breathe = Math.sin(this.t * 1.6);
+    const grd = g.createRadialGradient(W / 2, 120, 8, W / 2, 120, 190);
+    grd.addColorStop(0, `rgba(216,164,58,${0.16 + breathe * 0.05})`);
+    grd.addColorStop(1, 'rgba(216,164,58,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+
+    drawText(g, '护具首次启动', W / 2 - 84, 26, PAL.suit, 22, true);
+    drawText(g, 'SCP-5000 · 绝对排斥护具 · 使用者注册', W / 2 - 168, 58, PAL.uiDim, 12);
+    drawRule(g, W / 2 - 190, 80, 380, '#4a3b1c');
+
+    if (this.sub === 'grid') {
+      // 名字显示框
+      drawPanel(g, W / 2 - 170, 96, 340, 46, { border: PAL.suit });
+      const nm = this.name || '_';
+      drawText(g, nm, W / 2 - nm.length * 9, 110, this.name ? PAL.yellow : PAL.uiDim, 20, true);
+      drawText(g, `${this.name.length}/8`, W / 2 + 140, 116, PAL.uiDim, 10);
+
+      // 字母网格
+      const rows = this.grid();
+      const cols = rows[0].length;
+      const cw = 46, chh = 32;
+      const gx0 = W / 2 - (cols * cw) / 2 + cw / 2;
+      const gy0 = 160;
+      const pageName = ['中文', 'ABC', '数字'][this.page];
+      drawText(g, `C 换页 · 当前：${pageName}`, W / 2 - 70, 148, PAL.uiDim, 11);
+      rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+          const cx = gx0 + x * cw;
+          const cy = gy0 + y * chh + chh / 2;
+          const on = x === this.gx && y === this.gy;
+          if (on) {
+            g.fillStyle = 'rgba(216,164,58,0.22)';
+            g.fillRect(cx - 20, cy - 13, 40, 26);
+            g.strokeStyle = PAL.suit;
+            g.strokeRect(cx - 20.5, cy - 13.5, 41, 27);
+            drawText(g, '❤', cx - 5, cy - 20, PAL.soul, 12);
+          }
+          drawText(g, row[x], cx - 8, cy - 9, on ? PAL.yellow : PAL.ui, 17, on);
+        }
+      });
+      // 功能提示行
+      const fy = gy0 + rows.length * chh + 14;
+      const tips: [string, string][] = [
+        ['Z', '输入'], ['X', '退格'], ['C', '换页'], ['Shift', '决定'],
+      ];
+      let tx = W / 2 - 190;
+      for (const [k, v] of tips) {
+        g.fillStyle = '#1a2027';
+        g.fillRect(tx, fy, 26, 18);
+        g.strokeStyle = '#3a434d';
+        g.strokeRect(tx + 0.5, fy + 0.5, 25, 17);
+        drawText(g, k, tx + 5, fy + 3, PAL.cyan, 11, true);
+        drawText(g, v, tx + 30, fy + 4, PAL.uiDim, 11);
+        tx += 100;
+      }
+      drawText(g, '（试试输入一些"特别的名字"——护具会有反应的）', W / 2 - 190, fy + 30, '#3f4750', 11);
+    } else {
+      // 彩蛋/确认文本
+      drawPanel(g, W / 2 - 240, 170, 480, 120, { border: PAL.suit, accent: PAL.suit });
+      const shown = this.eggText.slice(0, Math.min(this.eggText.length, Math.floor(this.eggT * 34)));
+      const lines = wrapText(shown, 440, 15);
+      let ty = 190;
+      for (const ln of lines.slice(0, 4)) {
+        drawText(g, ln, W / 2 - 220, ty, PAL.ui, 15);
+        ty += 22;
+      }
+      if (Math.min(this.eggText.length, Math.floor(this.eggT * 34)) >= this.eggText.length) {
+        if (Math.floor(this.t * 2) % 2 === 0) {
+          const label = this.sub === 'deny' ? 'Z —— 重新输入'
+            : this.sub === 'final' ? 'Z —— 就用这个名字 / X —— 返回修改'
+            : 'Z —— 继续 / X —— 返回修改';
+          drawText(g, label, W / 2 - label.length * 6.5, 264, PAL.cyan, 12, true);
+        }
+      }
+    }
+    drawCRT(g, this.t);
+  }
+}
+
+/* ============================================================
+ * 难度 & 剧情模式选择
+ * ============================================================ */
+
+class DifficultyScene implements Scene {
+  t = 0;
+  sel = 1;                        // 默认普通
+  storyOn = false;
+  order: string[] = ['easy', 'normal', 'hard'];
+
+  constructor(private eng: Engine) {}
+
+  update(dt: number) {
+    this.t += dt;
+    const n = this.order.length + 1;   // + 剧情模式行
+    if (Input.pressed('up')) { this.sel = (this.sel + n - 1) % n; sfxMenu(); }
+    if (Input.pressed('down')) { this.sel = (this.sel + 1) % n; sfxMenu(); }
+    if (this.sel === this.order.length && (Input.pressed('left') || Input.pressed('right'))) {
+      this.storyOn = !this.storyOn;
+      sfx('confirm');
+    }
+    if (Input.pressed('cancel')) {
+      sfx('cancel');
+      this.eng.pop();
+      return;
+    }
+    if (Input.pressed('confirm')) {
+      if (this.sel === this.order.length) {
+        this.storyOn = !this.storyOn;
+        sfx('confirm');
+        return;
+      }
+      sfx('save');
+      const diff = this.order[this.sel];
+      G.flags.difficulty = diff;
+      G.flags.storyMode = this.storyOn;
+      const bonus = DIFFS[diff].hpBonus;
+      if (bonus) {
+        G.maxhp = Math.max(6, G.maxhp + bonus);
+        G.hp = G.maxhp;
+      }
+      this.eng.startGame('boot');
+    }
+  }
+
+  draw(g: CanvasRenderingContext2D) {
+    g.fillStyle = '#020304';
+    g.fillRect(0, 0, W, H);
+    const breathe = Math.sin(this.t * 1.6);
+    const grd = g.createRadialGradient(W / 2, 130, 8, W / 2, 130, 200);
+    grd.addColorStop(0, `rgba(88,214,200,${0.08 + breathe * 0.03})`);
+    grd.addColorStop(1, 'rgba(88,214,200,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+
+    drawText(g, '旅途设定', W / 2 - 56, 32, PAL.suit, 22, true);
+    drawText(g, `使用者：${(G.flags.playerName as string) || '？？？'}`, W / 2 - 90, 66, PAL.uiDim, 12);
+    drawRule(g, W / 2 - 190, 88, 380, '#4a3b1c');
+
+    const rows = this.order.map((k) => DIFFS[k]);
+    let y = 106;
+    rows.forEach((d, i) => {
+      const on = this.sel === i;
+      const wBox = 470;
+      const bx = W / 2 - wBox / 2;
+      if (on) {
+        drawPanel(g, bx, y, wBox, 62, { alpha: 0.9, border: PAL.suit, accent: PAL.suit });
+        drawText(g, '❤', bx + 12, y + 6, PAL.soul, 14);
+      } else {
+        g.globalAlpha = 0.6;
+        drawPanel(g, bx, y, wBox, 62, { alpha: 0.5, border: '#2a3038', accent: 'none' });
+        g.globalAlpha = 1;
+      }
+      drawText(g, d.label, bx + 34, y + 10, on ? PAL.yellow : PAL.ui, 17, on);
+      const lines = wrapText(d.desc, 400, 11);
+      drawText(g, lines[0] || '', bx + 34, y + 34, PAL.uiDim, 11);
+      y += 74;
+    });
+
+    const on = this.sel === this.order.length;
+    const wBox = 470;
+    const bx = W / 2 - wBox / 2;
+    if (on) {
+      drawPanel(g, bx, y, wBox, 62, { alpha: 0.9, border: PAL.cyan, accent: PAL.cyan });
+      drawText(g, '❤', bx + 12, y + 6, PAL.soul, 14);
+    } else {
+      g.globalAlpha = 0.75;
+      drawPanel(g, bx, y, wBox, 62, { alpha: 0.55, border: '#2a3038', accent: 'none' });
+      g.globalAlpha = 1;
+    }
+    drawText(g, '剧情模式（自动演出）', bx + 34, y + 8, on ? PAL.cyan : PAL.ui, 15, on);
+    drawText(g, this.storyOn ? '开启' : '关闭', bx + wBox - 70, y + 8, this.storyOn ? PAL.cyan : PAL.uiDim, 17, true);
+    drawText(g, '对话与战斗自动运行，以剧情为主 · 游戏中可随时开关', bx + 34, y + 32, PAL.uiDim, 11);
+
+    drawText(g, 'Z 确认开始 · X 返回命名 · 剧情模式行可用 ←→ 切换', W / 2 - 190, H - 40, PAL.uiDim, 12);
     drawCRT(g, this.t);
   }
 }

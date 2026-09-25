@@ -6,10 +6,14 @@
 import {
   Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText,
   clamp, sfxDeny, sfxMenu, Particles, Rings, rng, changeSanity, drawPanel, drawCRT, drawRule,
+  curDiff, isStory, playerName, changeHp,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { sfx, playMusic, stopMusic } from './audio';
-import { ENEMIES, Bullet, BF, BFBox, Pattern, BattleEnemy, pickFlavor } from './enemies';
+import {
+  ENEMIES, Bullet, BF, BFBox, Pattern, BattleEnemy, pickFlavor,
+  SoulMode, SOUL_INFO,
+} from './enemies';
 import { ITEMS, applyItem, BattleOpts } from './story';
 
 export type BattleResult = 'kill' | 'spare' | 'flee' | 'survive';
@@ -75,6 +79,27 @@ export class BattleScene implements Scene {
   lvSeen = 1;                        // 意志等级成长
   lvBanner: { t: number; lv: number } | null = null;
   tAll = 0;
+  /* --- 彩色 SOUL 协议系统 --- */
+  soulMode: SoulMode = 'red';        // 当前协议（只有敌人能切换）
+  nextMode: SoulMode = 'red';        // 意图预告的协议
+  modeBannerT = 0;                   // 协议注入横幅计时
+  modeFlashT = 0;                    // 换色闪烁
+  pulses: { x: number; y: number; t: number }[] = [];   // 黄·排斥脉冲
+  pulseCd = 0;
+  soulVy = 0;                        // 蓝·重力速度
+  soulGrounded = true;               // 蓝·贴地
+  shieldDir = 0;                     // 绿·盾面方向（0上 1右 2下 3左）
+  shieldFlash = 0;                   // 绿·格挡闪光
+  railIdx = 1;                       // 紫·当前轨道（0/1/2）
+  soulMoved = false;                 // 青·本帧是否移动
+  storyAutoT = 0;                    // 剧情模式：自动操作计时
+  storySaved = false;                // 剧情模式：保命一次
+  actCursor = 0;                     // 剧情模式：ACT 轮换游标
+  /* --- AI 意图（选招优化） --- */
+  nextPattern: Pattern | null = null;
+  nextPatternEnemy: BattleEnemy | null = null;
+  lastPattern: Pattern | null = null;
+  soulHist: { x: number; y: number }[] = [];   // 灵魂位置采样（针对性选招）
 
   constructor(public cfg: BattleConfig) {
     const opts = cfg.opts || {};
@@ -90,12 +115,13 @@ export class BattleScene implements Scene {
     this.bf = {
       box: this.box, soul: this.soul, t: 0, dt: 0, state: {},
       spawn: (b) => this.spawnBullet(b),
-      staticFx: 0, flash: 0,
+      staticFx: 0, flash: 0, rage: false,
     };
     if (opts.music) playMusic(opts.music);
     else playMusic('battle');
     this.typer.set(opts.introText || this.enemies.map((e) => e.def.name).join(' 和 ') + ' 出现了！');
     this.flavor.set(pickFlavor(this.enemies[0]?.def.flavor || ['……']));
+    this.pickNextIntent();
   }
 
   /* ---------------- 生命周期 ---------------- */
@@ -109,6 +135,8 @@ export class BattleScene implements Scene {
       return;
     }
     this.rings.update(dt);
+    this.modeBannerT = Math.max(0, this.modeBannerT - dt);
+    this.modeFlashT = Math.max(0, this.modeFlashT - dt);
     for (const s of this.slash) s.t += dt;
     this.slash = this.slash.filter((s) => s.t < 0.42);
     if (this.lvBanner) { this.lvBanner.t -= dt; if (this.lvBanner.t <= 0) this.lvBanner = null; }
@@ -154,6 +182,11 @@ export class BattleScene implements Scene {
 
   private upIntro(_dt: number) {
     this.typer.update(_dt);
+    if (isStory() && this.typer.done) {
+      this.storyAutoT += _dt;
+      if (this.storyAutoT > 0.7) { this.storyAutoT = 0; this.toMenu(); }
+      return;
+    }
     if (Input.pressed('confirm')) {
       if (!this.typer.done) this.typer.skip();
       else this.toMenu();
@@ -163,14 +196,67 @@ export class BattleScene implements Scene {
   private toMenu() {
     this.phase = 'menu';
     this.btnSel = 0;
+    this.storyAutoT = 0;
     this.flavor.set(pickFlavor(this.liveEnemies()[0]?.def.flavor || ['……']));
     this.box.tw = 280; this.box.th = 150;
+    this.pickNextIntent();
+  }
+
+  /* ---------------- AI 选招（去僵化：权重+针对性+不重复+狂暴） ---------------- */
+
+  /** 玩家行为画像：灵魂历史位置 → 贴边度（0居中 1贴边） */
+  private playerEdgeBias(): number {
+    if (this.soulHist.length < 6) return 0.5;
+    let edge = 0;
+    for (const s of this.soulHist) {
+      const cx = this.box.x + this.box.w / 2;
+      edge += Math.abs(s.x - cx) / (this.box.w / 2);
+    }
+    return clamp(edge / this.soulHist.length, 0, 1);
+  }
+
+  /** 预选下一招（意图展示在选单阶段） */
+  private pickNextIntent() {
+    const live = this.liveEnemies();
+    if (live.length === 0) { this.nextPattern = null; this.nextPatternEnemy = null; return; }
+    const e = live[Math.floor(rng() * live.length)];
+    const pats = e.def.patterns.filter((p) => p !== this.lastPattern);
+    const pool = pats.length ? pats : e.def.patterns;
+    const edge = this.playerEdgeBias();
+    const enraged = !e.def.noKill && e.hp < e.maxhp * 0.45;
+    let total = 0;
+    const weights = pool.map((p) => {
+      let w = p.weight ?? 1;
+      if (p.phase2 && enraged) w *= 2.2;
+      if (p.anti === 'edge' && edge > 0.6) w *= 1.6;
+      if (p.anti === 'center' && edge < 0.4) w *= 1.6;
+      total += w;
+      return w;
+    });
+    let roll = rng() * total;
+    let idx = 0;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) { idx = i; break; }
+    }
+    this.nextPattern = pool[idx];
+    this.nextPatternEnemy = e;
+    this.nextMode = (pool[idx].soul || 'red');
   }
 
   private upMenu(dt: number) {
     this.flavor.update(dt);
     if (Input.pressed('left')) { this.btnSel = (this.btnSel + 3) % 4; sfxMenu(); }
     if (Input.pressed('right')) { this.btnSel = (this.btnSel + 1) % 4; sfxMenu(); }
+    // 剧情模式：自动决策（仁慈路线为主）
+    if (isStory()) {
+      this.storyAutoT += dt;
+      if (this.storyAutoT > 0.75) {
+        this.storyAutoT = 0;
+        this.storyDecide();
+      }
+      return;
+    }
     if (Input.pressed('confirm')) {
       sfx('confirm');
       if (this.btnSel === 0) { // 战斗
@@ -196,6 +282,42 @@ export class BattleScene implements Scene {
 
   mode: 'fight' | 'act' = 'fight';
   afterText: 'enemy' | 'menu' = 'enemy';
+
+  /** 剧情模式：自动决策（优先饶恕路线，低血用药品，不可饶恕时行动消耗回合） */
+  private storyDecide() {
+    const live = this.liveEnemies();
+    if (live.length === 0) { this.checkAllDone(); return; }
+    // 多敌人 → 自动选第一个
+    this.target = this.enemies.indexOf(live[0]);
+    const e = live[0];
+    sfx('confirm');
+    // 1. 低血量 → 物品
+    if (G.hp < G.maxhp * 0.45 && G.items.length > 0) {
+      const healIdx = G.items.findIndex((s) => ['food', 'ration', 'medkit'].includes(s.id));
+      if (healIdx >= 0) {
+        this.phase = 'items'; this.listSel = healIdx; this.storyAutoT = -99; // 立即确认
+        this.confirmList('items');
+        return;
+      }
+    }
+    // 2. 黄名 → 仁慈饶恕
+    if (e.pacified >= e.def.spareAt && e.def.spareAt < 999) {
+      this.spareEnemy(e);
+      return;
+    }
+    // 3. 行动（轮换）
+    this.mode = 'act';
+    const acts = e.def.acts;
+    this.listSel = this.actCursor % acts.length;
+    this.actCursor++;
+    this.confirmList('acts');
+  }
+
+  /** 确认列表项（剧情模式自动按 Z） */
+  private confirmList(which: 'acts' | 'items' | 'mercy') {
+    // 复用 upList 的确认逻辑：直接调用同一段
+    this.listConfirm(which);
+  }
 
   private upTarget(dt: number) {
     void dt;
@@ -227,44 +349,56 @@ export class BattleScene implements Scene {
     if (Input.pressed('cancel')) { this.phase = 'menu'; return; }
     if (Input.pressed('confirm')) {
       sfx('confirm');
-      if (which === 'acts') {
-        const e = this.enemies[this.target] || this.liveEnemies()[0];
-        const act = e.def.acts[this.listSel];
-        const res = act.run(e);
-        let text = res || '……';
-        if (e.pacified >= e.def.spareAt && e.def.spareAt < 999) {
-          text += '——它的名字变成了黄色。可以选择「仁慈 → 饶恕」。';
-        }
-        // 行动削弱（普纽玛之影）：情绪累积会钝化弹幕锋芒
-        if (e.mood > 0 && e.def.id === 'shadow') {
-          const weak = Math.min(3, Math.floor(e.mood / 3));
-          if (weak > 0) text += `（影子的低语钝了——弹幕伤害-${weak}。）`;
-        }
-        this.typer.set(text);
-        this.phase = 'text'; this.afterText = 'enemy';
-      } else if (which === 'items') {
-        const slot = G.items[this.listSel];
-        if (!slot) { sfxDeny(); return; }
-        const msg = applyItem(slot.id);
-        slot.n--;
-        if (slot.n <= 0) G.items.splice(G.items.indexOf(slot), 1);
-        sfx('heal');
-        this.typer.set(msg || '你用掉了它。');
-        this.phase = 'text'; this.afterText = 'enemy';
-      } else {
-        // 仁慈
-        if (this.listSel === 0) {
-          const e = this.liveEnemies()[0];
-          if (!e) return;
-          if (e.pacified >= e.def.spareAt) {
-            this.spareEnemy(e);
-          } else {
-            this.typer.set(`${e.def.name} 还不想被饶恕。`);
-            this.phase = 'text'; this.afterText = 'enemy';
-          }
+      this.listConfirm(which);
+    }
+  }
+
+  /** 列表确认（选单手动确认与剧情模式自动确认共用） */
+  private listConfirm(which: 'acts' | 'items' | 'mercy') {
+    if (which === 'acts') {
+      const e = this.enemies[this.target] || this.liveEnemies()[0];
+      if (!e) return;
+      const act = e.def.acts[this.listSel];
+      if (!act) return;
+      const res = act.run(e);
+      // 简单模式：驯服更快
+      const d = curDiff();
+      if (d.pacBonus > 0 && e.pacified > 0 && e.pacified < e.def.spareAt) {
+        e.pacified = Math.min(e.def.spareAt, e.pacified + d.pacBonus);
+      }
+      let text = res || '……';
+      if (e.pacified >= e.def.spareAt && e.def.spareAt < 999) {
+        text += '——它的名字变成了黄色。可以选择「仁慈 → 饶恕」。';
+      }
+      // 行动削弱（普纽玛之影）：情绪累积会钝化弹幕锋芒
+      if (e.mood > 0 && e.def.id === 'shadow') {
+        const weak = Math.min(3, Math.floor(e.mood / 3));
+        if (weak > 0) text += `（影子的低语钝了——弹幕伤害-${weak}。）`;
+      }
+      this.typer.set(text);
+      this.phase = 'text'; this.afterText = 'enemy';
+    } else if (which === 'items') {
+      const slot = G.items[this.listSel];
+      if (!slot) { sfxDeny(); return; }
+      const msg = applyItem(slot.id);
+      slot.n--;
+      if (slot.n <= 0) G.items.splice(G.items.indexOf(slot), 1);
+      sfx('heal');
+      this.typer.set(msg || '你用掉了它。');
+      this.phase = 'text'; this.afterText = 'enemy';
+    } else {
+      // 仁慈
+      if (this.listSel === 0) {
+        const e = this.liveEnemies()[0];
+        if (!e) return;
+        if (e.pacified >= e.def.spareAt) {
+          this.spareEnemy(e);
         } else {
-          this.tryFlee();
+          this.typer.set(`${e.def.name} 还不想被饶恕。`);
+          this.phase = 'text'; this.afterText = 'enemy';
         }
+      } else {
+        this.tryFlee();
       }
     }
   }
@@ -305,16 +439,18 @@ export class BattleScene implements Scene {
   }
 
   private upAttackBar(dt: number) {
-    const speed = 560;
+    const speed = curDiff().barSpeed;
     this.curAttack += speed * dt;
-    if (Input.pressed('confirm') && !this.attackHit) {
+    // 剧情模式：自动停在中心
+    const center = this.box.w / 2;
+    const autoPress = isStory() && Math.abs(this.curAttack - center) < 9;
+    if ((Input.pressed('confirm') || autoPress) && !this.attackHit) {
       this.attackHit = true;
       sfx('slash');
-      const center = this.box.w / 2;
       const acc = clamp(1 - Math.abs(this.curAttack - center) / (this.box.w / 2), 0, 1);
       const crit = acc > 0.94;
       const e = this.enemies[this.target];
-      const raw = Math.round(G.atk * (0.45 + 0.75 * acc)) + (crit ? 3 : 0);
+      const raw = Math.round(G.atk * (0.45 + 0.75 * acc) * curDiff().atkMul) + (crit ? 3 : 0);
       const dmg = Math.max(1, raw - (e?.def.def || 0));
       if (e && !e.dead && !e.spared) {
         e.hp = Math.max(0, e.hp - dmg);
@@ -349,36 +485,94 @@ export class BattleScene implements Scene {
 
   /* ---------------- 敌方回合 ---------------- */
 
+  /** 协议注入：只有敌人能切换主角的认知核心模式 */
+  private applySoulMode(mode: SoulMode) {
+    if (this.soulMode === mode) return;
+    this.soulMode = mode;
+    this.modeBannerT = 2.2;
+    this.modeFlashT = 0.5;
+    sfx(mode === 'red' ? 'filterOn' : 'warn');
+    // 协议切换后的初始状态
+    if (mode === 'blue') {
+      this.soulVy = 0;
+      this.soulGrounded = true;
+      this.soul.y = this.box.y + this.box.h - 10;
+    }
+    if (mode === 'green') {
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.soul.y = this.box.y + this.box.h / 2;
+    }
+    if (mode === 'purple') {
+      this.railIdx = 1;
+      this.snapRail();
+    }
+    this.particles.spawn(this.soul.x, this.soul.y, 18, SOUL_INFO[mode].color, 90, 2, 0.6);
+    this.rings.spawn(this.soul.x, this.soul.y, SOUL_INFO[mode].color, 52, 0.6);
+  }
+
+  private railY(i: number): number {
+    return this.box.y + this.box.h * (0.22 + i * 0.28);
+  }
+  private snapRail() {
+    this.soul.y = this.railY(this.railIdx);
+  }
+
   private startEnemyTurn() {
     this.phase = 'enemyTurn';
     this.pt = 0;
     this.turn++;
     const live = this.liveEnemies();
     if (live.length === 0) { this.finishBattle(); return; }
-    // 存活判定战（细长人影/终影）
+    // 存活判定战（细长人影/终影/收容物）
     const st = this.cfg.opts?.surviveTurns;
     if (st && this.turn > st) {
       this.result = 'survive';
       this.finishBattle();
       return;
     }
-    const e = live[Math.floor(rng() * live.length)];
+    // 使用预选招（意图已展示）；偶尔临场变招（更像活物）
+    let e = this.nextPatternEnemy && !this.nextPatternEnemy.dead && !this.nextPatternEnemy.spared
+      ? this.nextPatternEnemy : live[Math.floor(rng() * live.length)];
+    let p = this.nextPattern && e.def.patterns.includes(this.nextPattern)
+      ? this.nextPattern : e.def.patterns[Math.floor(rng() * e.def.patterns.length)];
+    if (rng() < 0.22 && e.def.patterns.length > 1) {
+      const alt = e.def.patterns[Math.floor(rng() * e.def.patterns.length)];
+      if (alt !== p) { p = alt; }
+    }
+    this.lastPattern = p;
     this.patternEnemy = e;
-    const pats = e.def.patterns;
-    this.pattern = pats[(this.turn + this.enemies.indexOf(e)) % pats.length];
+    this.pattern = p;
     this.bf.state = {};
     this.bf.t = 0;
     this.bf.staticFx = 0;
+    this.bf.rage = !e.def.noKill && e.hp < e.maxhp * 0.45;
+    // ★ 协议注入（敌人切换主角 SOUL 颜色）
+    this.applySoulMode(p.soul || 'red');
     // 泡泡对白
     this.bubble = { text: pickFlavor(e.def.talk), t: 1.35 };
     // 弹幕箱尺寸
-    this.box.tw = this.pattern.boxW || 280;
-    this.box.th = this.pattern.boxH || 150;
-    // 灵魂置于箱中
-    this.soul.x = this.box.x + this.box.w / 2;
-    this.soul.y = this.box.y + this.box.h / 2;
+    this.box.tw = p.boxW || 280;
+    this.box.th = p.boxH || 150;
+    // 灵魂置于箱中（各协议初始位）
+    if (this.soulMode === 'blue') {
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.soul.y = this.box.y + this.box.h - 10;
+      this.soulVy = 0;
+    } else if (this.soulMode === 'green') {
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.soul.y = this.box.y + this.box.h / 2;
+    } else if (this.soulMode === 'purple') {
+      this.railIdx = 1;
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.snapRail();
+    } else {
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.soul.y = this.box.y + this.box.h / 2;
+    }
     this.soulInv = 0.4;
-    if (this.pattern.init) this.pattern.init(this.bf);
+    this.soulHist = [];
+    this.pulses = [];
+    if (p.init) p.init(this.bf);
   }
 
   private upEnemyTurn(dt: number) {
@@ -392,6 +586,10 @@ export class BattleScene implements Scene {
 
     // 灵魂移动
     this.updateSoul(dt);
+
+    // 黄·排斥脉冲
+    if (this.soulMode === 'yellow') this.updatePulses(dt);
+    else this.pulses = [];
 
     // 低精神：回响弹
     if (G.sanity < 22) {
@@ -424,46 +622,296 @@ export class BattleScene implements Scene {
   private updateSoul(dt: number) {
     this.soulInv = Math.max(0, this.soulInv - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
-    if (this.dashT > 0) {
-      this.dashT -= dt;
-      this.soul.x += this.dashDx * dt;
-      this.soul.y += this.dashDy * dt;
-    } else {
-      let dx = 0, dy = 0;
+    this.pulseCd = Math.max(0, this.pulseCd - dt);
+    this.shieldFlash = Math.max(0, this.shieldFlash - dt);
+    const prevX = this.soul.x, prevY = this.soul.y;
+
+    if (isStory() && this.phase === 'enemyTurn') {
+      this.storyDodge(dt);
+    } else if (this.soulMode === 'green') {
+      /* 绿·偏导协议：灵魂固定箱心，方向键转向盾面 */
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.soul.y = this.box.y + this.box.h / 2;
+      if (Input.pressed('up')) { this.shieldDir = 0; sfx('menu'); }
+      else if (Input.pressed('right')) { this.shieldDir = 1; sfx('menu'); }
+      else if (Input.pressed('down')) { this.shieldDir = 2; sfx('menu'); }
+      else if (Input.pressed('left')) { this.shieldDir = 3; sfx('menu'); }
+    } else if (this.soulMode === 'blue') {
+      /* 蓝·锚定协议：重力 + 跳跃 */
+      let dx = 0;
       if (Input.held.has('left')) dx -= 1;
       if (Input.held.has('right')) dx += 1;
-      if (Input.held.has('up')) dy -= 1;
-      if (Input.held.has('down')) dy += 1;
-      if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
-      const spd = 150;
-      this.soul.x += dx * spd * dt;
-      this.soul.y += dy * spd * dt;
-      // 冲刺
-      if (Input.pressed('filter') && this.dashCd <= 0 && G.energy >= 6) {
-        G.energy -= 6;
-        this.dashCd = 1.1;
-        this.dashT = 0.16;
-        this.soulInv = Math.max(this.soulInv, 0.32);
-        let ddx = dx, ddy = dy;
-        if (!ddx && !ddy) { ddy = -1; }
-        this.dashDx = ddx * 560; this.dashDy = ddy * 560;
+      this.soul.x += dx * 150 * dt;
+      if (Input.pressed('confirm') && this.soulGrounded) {
+        this.soulVy = -335;
+        this.soulGrounded = false;
         sfx('dash');
-        this.particles.spawn(this.soul.x, this.soul.y, 6, PAL.soulDash, 40, 2, 0.3);
-      } else if (Input.pressed('filter') && G.energy < 6) {
-        sfxDeny();
+        this.particles.spawn(this.soul.x, this.soul.y + 6, 6, SOUL_INFO.blue.color, 50, 2, 0.3);
+      }
+      if (!this.soulGrounded || this.soul.y < this.box.y + this.box.h - 10) {
+        this.soulVy += 920 * dt;
+        this.soul.y += this.soulVy * dt;
+        if (this.soul.y >= this.box.y + this.box.h - 10) {
+          this.soul.y = this.box.y + this.box.h - 10;
+          if (this.soulVy > 0) {
+            if (!this.soulGrounded) this.particles.spawn(this.soul.x, this.soul.y + 5, 4, '#9fe5ff', 36, 2, 0.25);
+            this.soulGrounded = true;
+          }
+          this.soulVy = 0;
+        }
+      }
+    } else if (this.soulMode === 'purple') {
+      /* 紫·轨道协议：↑↓切轨道，←→沿轨移动 */
+      if (Input.pressed('up') && this.railIdx > 0) {
+        this.railIdx--; this.snapRail(); sfx('menu');
+        this.particles.spawn(this.soul.x, this.soul.y, 5, SOUL_INFO.purple.color, 40, 2, 0.3);
+      }
+      if (Input.pressed('down') && this.railIdx < 2) {
+        this.railIdx++; this.snapRail(); sfx('menu');
+        this.particles.spawn(this.soul.x, this.soul.y, 5, SOUL_INFO.purple.color, 40, 2, 0.3);
+      }
+      let dx = 0;
+      if (Input.held.has('left')) dx -= 1;
+      if (Input.held.has('right')) dx += 1;
+      this.soul.x += dx * 150 * dt;
+    } else {
+      /* 红 / 黄 / 青：全向自由移动 */
+      if (this.dashT > 0) {
+        this.dashT -= dt;
+        this.soul.x += this.dashDx * dt;
+        this.soul.y += this.dashDy * dt;
+      } else {
+        let dx = 0, dy = 0;
+        if (Input.held.has('left')) dx -= 1;
+        if (Input.held.has('right')) dx += 1;
+        if (Input.held.has('up')) dy -= 1;
+        if (Input.held.has('down')) dy += 1;
+        if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
+        const spd = 150;
+        this.soul.x += dx * spd * dt;
+        this.soul.y += dy * spd * dt;
+        // 冲刺（仅基准协议）
+        if (this.soulMode === 'red' && Input.pressed('filter') && this.dashCd <= 0 && G.energy >= 6 * curDiff().rateMul) {
+          G.energy -= 6;
+          this.dashCd = 1.1;
+          this.dashT = 0.16;
+          this.soulInv = Math.max(this.soulInv, 0.32);
+          let ddx = dx, ddy = dy;
+          if (!ddx && !ddy) { ddy = -1; }
+          this.dashDx = ddx * 560; this.dashDy = ddy * 560;
+          sfx('dash');
+          this.particles.spawn(this.soul.x, this.soul.y, 6, PAL.soulDash, 40, 2, 0.3);
+        } else if (this.soulMode === 'red' && Input.pressed('filter') && G.energy < 6) {
+          sfxDeny();
+        }
+      }
+      // 黄·脉冲协议：Z 发射排斥脉冲
+      if (this.soulMode === 'yellow' && Input.pressed('confirm') && this.pulseCd <= 0) {
+        this.firePulse(this.soul.x, this.soul.y);
       }
     }
+
+    // 箱内约束
+    // 青·惯性：仅统计输入/躲避导致的移动（在 clamp 之前算，避免弹幕箱收缩被误判为移动）
+    this.soulMoved = Math.hypot(this.soul.x - prevX, this.soul.y - prevY) > 0.4;
     this.soul.x = clamp(this.soul.x, this.box.x + 8, this.box.x + this.box.w - 8);
     this.soul.y = clamp(this.soul.y, this.box.y + 8, this.box.y + this.box.h - 8);
+
+    // 采样（AI 针对性选招）
+    if (this.soulHist.length < 24 && Math.floor(this.bf.t * 6) !== Math.floor((this.bf.t - dt) * 6)) {
+      this.soulHist.push({ x: this.soul.x, y: this.soul.y });
+    }
+  }
+
+  /* ---------------- 黄·排斥脉冲 ---------------- */
+
+  private firePulse(x: number, y: number) {
+    this.pulseCd = 0.24;
+    this.pulses.push({ x, y, t: 0 });
+    sfx('slash');
+    this.particles.spawn(x, y, 3, SOUL_INFO.yellow.color, 40, 2, 0.25);
+  }
+
+  private updatePulses(dt: number) {
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const p = this.pulses[i];
+      p.t += dt;
+      p.y -= 430 * dt;
+      // 击毁可击毁弹幕
+      for (let j = this.bullets.length - 1; j >= 0; j--) {
+        const b = this.bullets[j];
+        if (!b.shootable || b.t < (b.warn || 0)) continue;
+        if (Math.hypot(b.x - p.x, b.y - p.y) < b.r + 10) {
+          b.hpB = (b.hpB ?? 1) - 1;
+          this.particles.spawn(b.x, b.y, 8, SOUL_INFO.yellow.color, 90, 2, 0.4);
+          sfx('hit');
+          if (b.hpB <= 0) {
+            this.rings.spawn(b.x, b.y, SOUL_INFO.yellow.color, 26, 0.35);
+            this.bullets.splice(j, 1);
+          }
+          this.pulses.splice(i, 1);
+          break;
+        }
+      }
+      if (!this.pulses[i]) continue;
+      // 命中敌人：轻微伤害（脉冲本身就是武器）
+      const e = this.patternEnemy;
+      if (e && !e.dead && !e.spared) {
+        const ex = this.enemyX(this.enemies.indexOf(e));
+        const ey = this.enemyY(e) - 40;
+        if (Math.abs(p.x - ex) < 40 && Math.abs(p.y - ey) < 44) {
+          if (!e.def.noKill) {
+            const dmg = Math.max(1, Math.round(2 * curDiff().atkMul));
+            e.hp = Math.max(0, e.hp - dmg);
+            e.flash = 0.3; e.hpbarT = 1.2;
+            this.dmgNums.push({ x: ex, y: ey - 26, v: dmg, t: 0 });
+            sfx('hit');
+            if (e.hp <= 0) this.killEnemy(e);
+          }
+          this.particles.spawn(p.x, p.y, 6, SOUL_INFO.yellow.color, 70, 2, 0.3);
+          this.pulses.splice(i, 1);
+        }
+      }
+      if (this.pulses[i] && (p.y < this.box.y - 20 || p.t > 2)) this.pulses.splice(i, 1);
+    }
+  }
+
+  /* ---------------- 剧情模式：自动躲避 AI ---------------- */
+
+  private storyDodge(dt: number) {
+    const spd = 150;
+    if (this.soulMode === 'cyan') {
+      // 青：有青弹靠近就不动
+      let danger = false;
+      for (const b of this.bullets) {
+        if (b.stasis && Math.hypot(b.x - this.soul.x, b.y - this.soul.y) < 46) { danger = true; break; }
+      }
+      if (!danger) {
+        let ax = 0, ay = 0;
+        for (const b of this.bullets) {
+          if (b.stasis) continue;
+          const d = Math.hypot(b.x - this.soul.x, b.y - this.soul.y);
+          if (d < 110 && d > 0.1) {
+            ax += (this.soul.x - b.x) / d * (1 - d / 110);
+            ay += (this.soul.y - b.y) / d * (1 - d / 110);
+          }
+        }
+        const m = Math.hypot(ax, ay);
+        if (m > 0.05) { this.soul.x += (ax / m) * spd * dt; this.soul.y += (ay / m) * spd * dt; }
+      }
+      return;
+    }
+    if (this.soulMode === 'green') {
+      // 绿：自动面向最近的来袭弹
+      this.soul.x = this.box.x + this.box.w / 2;
+      this.soul.y = this.box.y + this.box.h / 2;
+      let best: Bullet | null = null, bd = 1e9;
+      for (const b of this.bullets) {
+        const d = Math.hypot(b.x - this.soul.x, b.y - this.soul.y);
+        if (d < bd) { bd = d; best = b; }
+      }
+      if (best) {
+        const dx = best.x - this.soul.x, dy = best.y - this.soul.y;
+        this.shieldDir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+      }
+      return;
+    }
+    if (this.soulMode === 'blue') {
+      // 蓝：贴地攻击接近→跳；普通威胁→水平避让
+      let jump = false, ax = 0;
+      for (const b of this.bullets) {
+        const d = Math.hypot(b.x - this.soul.x, b.y - this.soul.y);
+        if (b.floor && d < 90) {
+          if (Math.abs(b.y - this.soul.y) < 30 && Math.sign(b.vx) === Math.sign(this.soul.x - b.x)) jump = true;
+          ax += Math.sign(this.soul.x - b.x);
+        } else if (d < 100) {
+          ax += (this.soul.x - b.x) / Math.max(20, d);
+        }
+      }
+      if (jump && this.soulGrounded) {
+        this.soulVy = -335;
+        this.soulGrounded = false;
+        sfx('dash');
+      }
+      if (!this.soulGrounded || this.soul.y < this.box.y + this.box.h - 10) {
+        this.soulVy += 920 * dt;
+        this.soul.y += this.soulVy * dt;
+        if (this.soul.y >= this.box.y + this.box.h - 10) {
+          this.soul.y = this.box.y + this.box.h - 10;
+          this.soulGrounded = true;
+          this.soulVy = 0;
+        }
+      }
+      this.soul.x += clamp(ax, -1, 1) * spd * dt;
+      return;
+    }
+    if (this.soulMode === 'purple') {
+      // 紫：评估三条轨道安全性，切到最安全的；同轨内避让
+      let safest = this.railIdx, bestScore = -1e9;
+      for (let r = 0; r < 3; r++) {
+        const ry = this.railY(r);
+        let score = 0;
+        for (const b of this.bullets) {
+          const d = Math.hypot(b.x - this.soul.x, b.y - ry);
+          if (d < 90) score -= (90 - d) / 90 * 3;
+        }
+        score += (r === this.railIdx ? 0.8 : 0);
+        if (score > bestScore) { bestScore = score; safest = r; }
+      }
+      if (safest !== this.railIdx) { this.railIdx = safest; this.snapRail(); }
+      let ax = 0;
+      for (const b of this.bullets) {
+        const d = Math.hypot(b.x - this.soul.x, b.y - this.soul.y);
+        if (d < 90) ax += Math.sign(this.soul.x - b.x);
+      }
+      this.soul.x += clamp(ax, -1, 1) * spd * dt;
+      return;
+    }
+    // 红 / 黄：斥力向量躲避 + 黄模式自动开火
+    let ax = 0, ay = 0;
+    for (const b of this.bullets) {
+      const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 120 && d > 0.1) {
+        const w = (1 - d / 120);
+        // 预判弹道：接近中的弹更危险
+        const appr = (b.vx * -dx + b.vy * -dy) / Math.max(20, d);
+        const ww = w * (1 + Math.max(0, appr) * 0.8);
+        ax += (dx / d) * ww; ay += (dy / d) * ww;
+      }
+    }
+    // 墙壁斥力
+    const margin = 26;
+    if (this.soul.x < this.box.x + margin) ax += 0.8;
+    if (this.soul.x > this.box.x + this.box.w - margin) ax -= 0.8;
+    if (this.soul.y < this.box.y + margin) ay += 0.8;
+    if (this.soul.y > this.box.y + this.box.h - margin) ay -= 0.8;
+    const m = Math.hypot(ax, ay);
+    if (m > 0.06) {
+      this.soul.x += (ax / m) * spd * dt;
+      this.soul.y += (ay / m) * spd * dt;
+    }
+    // 黄：自动发射脉冲
+    if (this.soulMode === 'yellow' && this.pulseCd <= 0) {
+      let hasTarget = false;
+      for (const b of this.bullets) {
+        if (b.shootable && b.x > this.box.x && b.x < this.box.x + this.box.w && b.y < this.soul.y) { hasTarget = true; break; }
+      }
+      if (hasTarget) this.firePulse(this.soul.x, this.soul.y);
+    }
   }
 
   /* ---------------- 弹幕 ---------------- */
 
   private spawnBullet(b: Partial<Bullet>): Bullet {
+    const spdMul = curDiff().spdMul;
     const bu: Bullet = {
       x: 0, y: 0, vx: 0, vy: 0, r: 5, dmg: 3, color: '#fff',
       type: 'circle', t: 0, active: true, warn: 0, ...b,
     };
+    // 难度：弹幕速度全局缩放（重弹/触手等低速攻击也同步缩放）
+    if (bu.vx) bu.vx *= spdMul;
+    if (bu.vy) bu.vy *= spdMul;
     this.bullets.push(bu);
     return bu;
   }
@@ -490,18 +938,55 @@ export class BattleScene implements Scene {
           this.bullets.splice(i, 1); continue;
         }
       }
-      // 碰撞
+      // 碰撞（各协议专属规则）
       if (this.soulInv <= 0 && b.t >= (b.warn || 0)) {
+        // 蓝·锚定：贴地攻击对滞空无效，滞空攻击对贴地无效
+        if (b.floor && this.soulMode === 'blue' && !this.soulGrounded) continue;
+        if (b.airOnly && this.soulMode === 'blue' && this.soulGrounded) continue;
+        // 青·惯性：静止时青色弹幕直接穿过
+        if (b.stasis && !this.soulMoved) continue;
         if (this.hitSoul(b)) {
+          // 绿·偏导：盾面方向正确 → 格挡
+          if (this.soulMode === 'green') {
+            const dx = b.x - this.soul.x, dy = b.y - this.soul.y;
+            const fromDir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+            if (fromDir === this.shieldDir) {
+              this.shieldFlash = 0.22;
+              this.particles.spawn(b.x, b.y, 7, SOUL_INFO.green.color, 70, 2, 0.35);
+              if (b.parry) {
+                // 绿色弹：格挡回收生物电
+                changeHp(2);
+                this.rings.spawn(this.soul.x, this.soul.y, SOUL_INFO.green.color, 30, 0.4);
+                sfx('heal');
+                this.dmgNums.push({ x: this.soul.x, y: this.soul.y - 20, v: 2, t: 0 });
+              } else {
+                sfx('menu');
+              }
+              this.bullets.splice(i, 1);
+              continue;
+            }
+          }
           // 行动削弱：高情绪值敌人的弹幕锋芒被钝化（每3点情绪-1，最低-3）
           const weak = Math.min(3, Math.floor((this.patternEnemy?.mood || 0) / 3));
-          const dmg = Math.max(1, b.dmg - weak);
+          let dmg = Math.max(1, Math.round(b.dmg * curDiff().dmgMul) - weak);
+          // 剧情模式：伤害减半 + 永不致死（观看式演出的硬保证）
+          if (isStory()) {
+            dmg = Math.max(1, Math.ceil(dmg / 2));
+            if (G.hp - dmg < 1) {
+              dmg = Math.max(0, G.hp - 1);
+              if (!this.storySaved) {
+                this.storySaved = true;
+                this.lvBanner = null;
+                this.typer.set('剧情模式：命运的丝线拉住了你。（可随时在菜单·系统页关闭剧情模式）');
+              }
+            }
+          }
           G.hp = Math.max(0, G.hp - dmg);
           this.soulInv = 1.0;
           this.shake = 0.3;
           this.hitstop = 0.06;
           sfx('hurt');
-          this.particles.spawn(this.soul.x, this.soul.y, 10, PAL.soul, 80, 2, 0.4);
+          this.particles.spawn(this.soul.x, this.soul.y, 10, SOUL_INFO[this.soulMode].color, 80, 2, 0.4);
           if (G.hp <= 0) { this.die(); return; }
         }
       }
@@ -590,6 +1075,10 @@ export class BattleScene implements Scene {
     this.bullets = [];
     this.pattern = null;
     stopMusic();
+    // 剧情模式：战后自动回复 30%（观看式演出不应在濒血状态下爬行）
+    if (isStory() && G.hp < G.maxhp) {
+      changeHp(Math.ceil(G.maxhp * 0.3));
+    }
     const e0 = this.enemies[0];
     let text: string;
     if (this.result === 'survive') {
@@ -627,6 +1116,16 @@ export class BattleScene implements Scene {
 
   private upText(dt: number) {
     this.typer.update(dt);
+    if (isStory() && this.typer.done) {
+      this.storyAutoT += dt;
+      if (this.storyAutoT > 0.7) {
+        this.storyAutoT = 0;
+        if (this.checkAllDone()) return;
+        if (this.afterText === 'enemy') this.startEnemyTurn();
+        else this.toMenu();
+      }
+      return;
+    }
     if (Input.pressed('confirm')) {
       if (!this.typer.done) this.typer.skip();
       else {
@@ -639,6 +1138,15 @@ export class BattleScene implements Scene {
 
   private upResult(dt: number) {
     this.typer.update(dt);
+    if (isStory() && this.typer.done) {
+      this.storyAutoT += dt;
+      if (this.storyAutoT > 1.0) {
+        this.storyAutoT = 0;
+        const r = this.result || 'spare';
+        this.cfg.onEnd(r);
+      }
+      return;
+    }
     if (Input.pressed('confirm') && this.typer.done) {
       const r = this.result || 'spare';
       this.cfg.onEnd(r);
@@ -787,17 +1295,41 @@ export class BattleScene implements Scene {
     }
     if (this.phase === 'attackbar') this.drawAttackBar(g);
     if (this.phase === 'enemyTurn' || this.phase === 'attackAnim') {
+      this.drawRails(g);          // 紫·轨道层
       this.drawBullets(g);
+      this.drawPulses(g);          // 黄·排斥脉冲
     }
     g.restore();
 
-    // 灵魂（在箱内，clip 外绘制以免裁剪心跳闪烁）——改为 clip 内
+    // 灵魂（各协议配色）
     if (this.phase === 'enemyTurn' || this.phase === 'attackAnim') {
       const blink = this.soulInv > 0 && Math.floor(Date.now() / 80) % 2 === 0;
       if (!blink) {
-        const key = this.dashT > 0 ? 'heart_dash' : 'heart';
-        const spr = SPR[key];
-        if (spr) g.drawImage(spr, Math.round(this.soul.x - spr.width / 2), Math.round(this.soul.y - spr.height / 2));
+        const info = SOUL_INFO[this.soulMode];
+        const color = this.dashT > 0 ? PAL.soulDash : info.color;
+        const hi = this.dashT > 0 ? '#9fe5ff' : info.hi;
+        this.drawHeartShape(g, this.soul.x, this.soul.y, color, hi);
+        // 模式切换闪烁
+        if (this.modeFlashT > 0 && Math.floor(Date.now() / 60) % 2 === 0) {
+          g.globalAlpha = 0.7;
+          this.drawHeartShape(g, this.soul.x, this.soul.y, '#ffffff', '#ffffff');
+          g.globalAlpha = 1;
+        }
+        // 绿·盾面
+        if (this.soulMode === 'green') this.drawShield(g);
+        // 蓝·贴地提示（虚线地面）
+        if (this.soulMode === 'blue') {
+          g.globalAlpha = 0.35;
+          g.strokeStyle = SOUL_INFO.blue.color;
+          g.lineWidth = 1.5;
+          g.setLineDash([5, 5]);
+          g.beginPath();
+          g.moveTo(this.box.x + 4, this.box.y + this.box.h - 2.5);
+          g.lineTo(this.box.x + this.box.w - 4, this.box.y + this.box.h - 2.5);
+          g.stroke();
+          g.setLineDash([]);
+          g.globalAlpha = 1;
+        }
       }
     }
 
@@ -861,7 +1393,161 @@ export class BattleScene implements Scene {
       g.globalAlpha = 1;
     }
 
+    // 意图栏（选单阶段：预告敌方下一招 —— 拆解僵硬感的关键）
+    if (this.phase === 'menu' && this.nextPattern && this.nextPatternEnemy) {
+      this.drawIntentBar(g);
+    }
+
+    // 协议注入横幅（敌人切换主角 SOUL 颜色）
+    if (this.modeBannerT > 0 && this.soulMode !== 'red') {
+      this.drawModeBanner(g);
+    }
+
+    // 剧情模式标识
+    if (isStory()) {
+      drawText(g, '▶ 剧情模式 · 自动演出', W - 176, 8, PAL.cyan, 12, true);
+    }
+
     drawCRT(g, this.tAll);
+  }
+
+  /* ---------------- 彩色 SOUL 绘制 ---------------- */
+
+  /** 像素心形（7×7 网格 × 2px，支持任意协议配色） */
+  private drawHeartShape(g: CanvasRenderingContext2D, cx: number, cy: number, color: string, hi: string) {
+    const pattern = [
+      '.11.11.',
+      '1111111',
+      '1211111',
+      '1111111',
+      '.11111.',
+      '..111..',
+      '...1...',
+    ];
+    const s = 2;
+    const x0 = Math.round(cx - 3.5 * s);
+    const y0 = Math.round(cy - 3.5 * s);
+    for (let y = 0; y < pattern.length; y++) {
+      for (let x = 0; x < pattern[y].length; x++) {
+        const c = pattern[y][x];
+        if (c === '.') continue;
+        g.fillStyle = c === '2' ? hi : color;
+        g.fillRect(x0 + x * s, y0 + y * s, s, s);
+      }
+    }
+  }
+
+  /** 绿·偏导盾面 */
+  private drawShield(g: CanvasRenderingContext2D) {
+    const info = SOUL_INFO.green;
+    const a0 = [-Math.PI / 2, 0, Math.PI / 2, Math.PI][this.shieldDir];
+    const spread = 0.96;
+    const r = 17;
+    g.save();
+    g.translate(this.soul.x, this.soul.y);
+    // 盾弧
+    g.strokeStyle = this.shieldFlash > 0 ? '#ffffff' : info.color;
+    g.lineWidth = this.shieldFlash > 0 ? 5 : 3.5;
+    g.beginPath();
+    g.arc(0, 0, r, a0 - spread / 2, a0 + spread / 2);
+    g.stroke();
+    // 内层辉光
+    g.globalAlpha = 0.4;
+    g.strokeStyle = info.hi;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(0, 0, r - 5, a0 - spread / 2.4, a0 + spread / 2.4);
+    g.stroke();
+    g.globalAlpha = 1;
+    // 方向刻度
+    const ex = Math.cos(a0) * (r + 5), ey = Math.sin(a0) * (r + 5);
+    g.fillStyle = info.color;
+    g.fillRect(Math.round(ex) - 1.5, Math.round(ey) - 1.5, 3, 3);
+    g.restore();
+  }
+
+  /** 紫·轨道层 */
+  private drawRails(g: CanvasRenderingContext2D) {
+    if (this.soulMode !== 'purple') return;
+    for (let i = 0; i < 3; i++) {
+      const y = this.railY(i);
+      const on = i === this.railIdx;
+      g.globalAlpha = on ? 0.5 : 0.16;
+      g.strokeStyle = SOUL_INFO.purple.color;
+      g.lineWidth = on ? 2 : 1;
+      g.setLineDash(on ? [] : [4, 6]);
+      g.beginPath();
+      g.moveTo(this.box.x + 4, y);
+      g.lineTo(this.box.x + this.box.w - 4, y);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    g.globalAlpha = 1;
+  }
+
+  /** 黄·排斥脉冲 */
+  private drawPulses(g: CanvasRenderingContext2D) {
+    for (const p of this.pulses) {
+      const info = SOUL_INFO.yellow;
+      // 拖尾
+      g.globalAlpha = 0.3;
+      g.fillStyle = info.color;
+      g.fillRect(p.x - 1.5, p.y + 6, 3, 10);
+      g.globalAlpha = 1;
+      // 菱形弹体
+      g.save();
+      g.translate(p.x, p.y);
+      g.fillStyle = info.color;
+      g.beginPath();
+      g.moveTo(0, -7); g.lineTo(4, 0); g.lineTo(0, 7); g.lineTo(-4, 0);
+      g.closePath(); g.fill();
+      g.fillStyle = info.hi;
+      g.fillRect(-1.5, -3, 3, 3);
+      g.restore();
+    }
+  }
+
+  /** 意图栏：敌人下一招预告 */
+  private drawIntentBar(g: CanvasRenderingContext2D) {
+    const p = this.nextPattern!;
+    const e = this.nextPatternEnemy!;
+    const mode = p.soul || 'red';
+    const info = SOUL_INFO[mode];
+    const nameTxt = p.name || '某种攻击';
+    const hintTxt = p.hint || '';
+    const bw = 560;
+    const bx = W / 2 - bw / 2;
+    const by = 218;
+    drawPanel(g, bx, by, bw, 40, { alpha: 0.88, border: '#3a434d', accent: info.color });
+    // 协议色点
+    g.fillStyle = info.color;
+    g.beginPath(); g.arc(bx + 18, by + 20, 5, 0, Math.PI * 2); g.fill();
+    const head = mode !== 'red'
+      ? `${e.def.name} 准备使出「${nameTxt}」· 将注入${info.name}（${info.code}）`
+      : `${e.def.name} 准备使出「${nameTxt}」`;
+    drawText(g, head, bx + 32, by + 7, PAL.ui, 13, true);
+    drawText(g, `◈ ${hintTxt}`, bx + 32, by + 24, PAL.uiDim, 11);
+  }
+
+  /** 协议注入横幅 */
+  private drawModeBanner(g: CanvasRenderingContext2D) {
+    const info = SOUL_INFO[this.soulMode];
+    const a = clamp(this.modeBannerT / 0.4, 0, 1);
+    g.globalAlpha = a;
+    const bw = 470;
+    const bx = W / 2 - bw / 2;
+    const by = 128;
+    drawPanel(g, bx, by, bw, 62, { alpha: 0.92, border: info.color, accent: info.color });
+    // 色心图标
+    this.drawHeartShape(g, bx + 26, by + 31, info.color, info.hi);
+    drawText(g, `⚠ 认知核心被劫持 —— ${info.name}（${info.code}）`, bx + 48, by + 10, info.color, 15, true);
+    const lines = wrapText(info.tip, bw - 70, 12);
+    let ty = by + 32;
+    for (const ln of lines.slice(0, 2)) {
+      drawText(g, ln, bx + 48, ty, PAL.ui, 12);
+      ty += 16;
+    }
+    g.globalAlpha = 1;
   }
 
   private drawBoxText(g: CanvasRenderingContext2D) {
@@ -1069,34 +1755,47 @@ export class BattleScene implements Scene {
   private drawBottomUI(g: CanvasRenderingContext2D) {
     // 状态行
     const y = 402;
-    drawText(g, '皮特罗·威尔逊', 44, y, PAL.ui, 14, true);
+    const nm = playerName();
+    drawText(g, nm, 44, y, PAL.ui, 14, true);
+    const nmW = nm.length * 14 + 10;
     const lv = 1 + Math.floor(G.spares / 3);
-    drawText(g, `意志 LV ${lv}`, 190, y, PAL.suit, 14, true);
-    drawText(g, `HP ${G.hp} / ${G.maxhp}`, 280, y, PAL.ui, 14, true);
+    drawText(g, `意志 LV ${lv}`, 44 + nmW, y, PAL.suit, 14, true);
+    drawText(g, `HP ${G.hp} / ${G.maxhp}`, 190 + nmW, y, PAL.ui, 14, true);
     // HP 条（带缓动发光）
     const hbW = 120;
     const hpP = clamp(G.hp / G.maxhp, 0, 1);
     g.fillStyle = 'rgba(0,0,0,0.55)';
-    g.fillRect(419, y + 2, hbW + 2, 12);
+    g.fillRect(289 + nmW, y + 2, hbW + 2, 12);
     g.fillStyle = '#3a1013';
-    g.fillRect(420, y + 3, hbW, 10);
-    const hpGrad = g.createLinearGradient(420, 0, 420 + hbW, 0);
+    g.fillRect(290 + nmW, y + 3, hbW, 10);
+    const hpGrad = g.createLinearGradient(290 + nmW, 0, 290 + nmW + hbW, 0);
     hpGrad.addColorStop(0, '#8f6d1f');
     hpGrad.addColorStop(1, PAL.hp);
     g.fillStyle = hpGrad;
-    g.fillRect(420, y + 3, hbW * hpP, 10);
+    g.fillRect(290 + nmW, y + 3, hbW * hpP, 10);
     if (hpP < 0.3 && Math.floor(Date.now() / 200) % 2 === 0) {
       g.globalAlpha = 0.5;
       g.fillStyle = PAL.danger;
-      g.fillRect(420, y + 3, hbW * hpP, 10);
+      g.fillRect(290 + nmW, y + 3, hbW * hpP, 10);
       g.globalAlpha = 1;
     }
     // 能量
     g.fillStyle = '#12303a';
-    g.fillRect(420, y + 17, hbW, 6);
+    g.fillRect(290 + nmW, y + 17, hbW, 6);
     g.fillStyle = PAL.energy;
-    g.fillRect(420, y + 17, hbW * (G.energy / 100), 6);
-    drawText(g, '能量', 386, y + 13, PAL.uiDim, 11);
+    g.fillRect(290 + nmW, y + 17, hbW * (G.energy / 100), 6);
+    drawText(g, '能量', 256 + nmW, y + 13, PAL.uiDim, 11);
+    // 认知核心协议指示
+    const info = SOUL_INFO[this.soulMode];
+    const chipW = 122;
+    const chipX = W - chipW - 44;
+    g.fillStyle = 'rgba(0,0,0,0.55)';
+    g.fillRect(chipX, y + 1, chipW, 20);
+    g.strokeStyle = info.color;
+    g.lineWidth = 1;
+    g.strokeRect(chipX + 0.5, y + 1.5, chipW - 1, 19);
+    this.drawHeartShape(g, chipX + 13, y + 11, info.color, info.hi);
+    drawText(g, `${info.name} · ${info.code}`, chipX + 26, y + 5, info.color, 11, true);
 
     // 四大按钮
     const labels = ['战斗', '行动', '物品', '仁慈'];
@@ -1128,9 +1827,17 @@ export class BattleScene implements Scene {
         if (spr) g.drawImage(spr, bx + bw - 22, by + 13);
       }
     });
-    // 弹幕期间的操作提示
+    // 弹幕期间的操作提示（按协议变化）
     if (this.phase === 'enemyTurn' && this.bubble) {
-      drawText(g, '方向键 移动灵魂 · Shift 排斥冲刺（-6能量）', 44, 468, PAL.uiDim, 12);
+      const hints: Record<SoulMode, string> = {
+        red: '方向键 移动灵魂 · Shift 排斥冲刺（-6能量）',
+        yellow: '方向键 移动 · Z 发射排斥脉冲',
+        blue: '←→ 移动 · Z 跳跃（跳过贴地攻击）',
+        green: '方向键 转向盾面 · 格挡绿色弹幕回复生命',
+        purple: '↑↓ 切换轨道 · ←→ 沿轨移动',
+        cyan: '青色弹幕：静止不动即免疫',
+      };
+      drawText(g, hints[this.soulMode], 44, 468, PAL.uiDim, 12);
     }
   }
 

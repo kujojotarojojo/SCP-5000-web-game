@@ -6,7 +6,7 @@
 
 import {
   Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText, clamp, saveCfg,
-  sfxMenu, sfxDeny, drawPanel, drawRule, drawCRT,
+  sfxMenu, sfxDeny, drawPanel, drawRule, drawCRT, isStory, curDiff, playerName, DIFFS,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { sfx, AudioSys } from './audio';
@@ -109,6 +109,8 @@ export class MenuScene implements Scene {
           CFG.textSpeed = clamp(Math.round((CFG.textSpeed + d * 0.25) * 100) / 100, 0.5, 2.5);
         } else if (this.sel === 3) {
           if (d !== 0) { CFG.crt = !CFG.crt; }
+        } else if (this.sel === 4) {
+          if (d !== 0) { G.flags.storyMode = !G.flags.storyMode; sfx('switch'); }
         }
         saveCfg();
         sfxMenu();
@@ -119,6 +121,10 @@ export class MenuScene implements Scene {
       if (Input.pressed('confirm')) {
         if (this.sel === 3) { CFG.crt = !CFG.crt; saveCfg(); sfx('switch'); }
         else if (this.sel === 4) {
+          G.flags.storyMode = !G.flags.storyMode;
+          sfx('switch');
+        }
+        else if (this.sel === 5) {
           // 返回标题（进度已自动保存于存档点）
           sfx('confirm');
           this.ctrl.replace({ update: () => {}, draw: () => {} } as Scene);
@@ -131,7 +137,7 @@ export class MenuScene implements Scene {
   private rowCount(): number {
     if (this.tab === 'items') return Math.max(1, G.items.length);
     if (this.tab === 'docs') return Math.max(1, G.docs.length);
-    if (this.tab === 'system') return 5;
+    if (this.tab === 'system') return 6;
     return 0;
   }
 
@@ -221,12 +227,14 @@ export class MenuScene implements Scene {
     drawText(g, `意志 LV ${lv}`, 76, 288, PAL.suit, 13, true);
 
     // 右侧：数据
+    const diff = curDiff();
     const rows: [string, string][] = [
-      ['皮特罗·威尔逊', '特外站点-06 · 电网技术员'],
+      [playerName(), `特外站点-06 · 电网技术员`],
       [`生命 ${G.hp}/${G.maxhp}`, `能量 ${Math.round(G.energy)}/100`],
       [`精神 ${Math.round(G.sanity)}/100`, `攻击 ${G.atk}`],
       [`击杀 ${G.kills} · 饶恕 ${G.spares}`, `人性 ${Math.round(G.humanity)}`],
       [`档案 ${G.docs.length}/${DOC_COUNT}`, `旅途 ${fmtTime(G.playtime)}`],
+      [`难度 ${diff.label}`, isStory() ? '剧情模式 · 自动演出中' : '手动游玩'],
     ];
     let y = 112;
     for (const [a, b] of rows) {
@@ -383,6 +391,7 @@ export class MenuScene implements Scene {
       { label: '音效音量', text: `${Math.round(CFG.sfx * 100)}%`, slider: true, value: CFG.sfx },
       { label: '文字速度', text: `×${CFG.textSpeed.toFixed(2)}`, slider: true, value: (CFG.textSpeed - 0.5) / 2 },
       { label: 'CRT 滤镜', text: CFG.crt ? '开' : '关' },
+      { label: '剧情模式（自动演出）', text: isStory() ? '开 · 对话与战斗自动运行' : '关' },
       { label: '返回标题', text: '（进度保存于存档点）' },
     ];
   }

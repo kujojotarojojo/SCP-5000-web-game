@@ -9,6 +9,7 @@
 import {
   Scene, EngineCtrl, Input, PAL, W, H, drawText, clamp, dist, rng,
   DialogBox, ChoiceBox, Particles, Timer, drawPanel, drawRule, drawCRT,
+  isStory,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { TILES, drawTile } from './tiles';
@@ -130,6 +131,29 @@ class MariaScene implements Scene {
     if (this.phase === 'out') return;
     if (this.dialog.active) { this.dialog.update(dt); return; }
     if (this.choice.active) { this.choice.update(dt); return; }
+
+    // 剧情模式：自动走向下一个未交谈看的目标并交谈
+    if (isStory()) {
+      const order: [number, number][] = [];
+      if (!this.talked.doctor) order.push([this.doctor.x, this.doctor.y]);
+      if (!this.talked.soldier) order.push([this.soldier.x, this.soldier.y]);
+      if (!this.talked.refugee) order.push([this.refugee.x, this.refugee.y]);
+      order.push([this.stretcher.x, this.stretcher.y]);
+      const [gx, gy] = order[0];
+      const ddx = gx - this.px, ddy = gy - this.py;
+      const dd = Math.hypot(ddx, ddy);
+      if (dd < 46) {
+        this.interact();
+      } else {
+        const spd = 118;
+        const ux = ddx / dd, uy = ddy / dd;
+        this.px = clamp(this.px + ux * spd * dt, 40, W - 40);
+        this.py = clamp(this.py + uy * spd * dt, 150, H - 60);
+        this.moving = true;
+        this.animT += dt * 7;
+      }
+      return;
+    }
 
     // 移动
     let dx = 0, dy = 0;
@@ -350,12 +374,26 @@ class RampageScene implements Scene {
       }
     }
 
-    // 移动
+    // 移动（剧情模式：自动碾向最近的目标）
     let dx = 0, dy = 0;
-    if (Input.held.has('left')) dx -= 1;
-    if (Input.held.has('right')) dx += 1;
-    if (Input.held.has('up')) dy -= 1;
-    if (Input.held.has('down')) dy += 1;
+    if (isStory()) {
+      let best: Smashable | null = null, bd = 1e9;
+      for (const tg of this.targets) {
+        if (!tg.alive) continue;
+        const dd = dist(this.px, this.py - 10, tg.x, tg.y - 6);
+        if (dd < bd) { bd = dd; best = tg; }
+      }
+      if (best) {
+        const ddx = best.x - this.px, ddy = best.y - 10 - this.py;
+        const dd = Math.hypot(ddx, ddy) || 1;
+        dx = ddx / dd; dy = ddy / dd;
+      }
+    } else {
+      if (Input.held.has('left')) dx -= 1;
+      if (Input.held.has('right')) dx += 1;
+      if (Input.held.has('up')) dy -= 1;
+      if (Input.held.has('down')) dy += 1;
+    }
     this.moving = !!(dx || dy);
     if (this.moving) {
       const spd = 128;
@@ -496,10 +534,21 @@ class CommanderScene implements Scene {
     if (this.dialog.active) { this.dialog.update(dt); return; }
     if (this.choice.active) { this.choice.update(dt); return; }
 
-    // 左右移动
+    // 左右移动（剧情模式：自动走向下一个未检查的士兵）
     let dx = 0;
-    if (Input.held.has('left')) dx -= 1;
-    if (Input.held.has('right')) dx += 1;
+    if (isStory()) {
+      const i = this.nearSoldier();
+      if (i >= 0) {
+        this.interact();
+        return;
+      }
+      for (const s of this.soldiers) {
+        if (!s.checked && !s.fallen) { dx = s.x > this.px ? 1 : -1; break; }
+      }
+    } else {
+      if (Input.held.has('left')) dx -= 1;
+      if (Input.held.has('right')) dx += 1;
+    }
     this.px = clamp(this.px + dx * 128 * dt, 60, W - 60);
 
     if (Input.pressed('confirm')) this.interact();

@@ -7,7 +7,7 @@
 import {
   Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng,
   DialogBox, ChoiceBox, Particles, Rings, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
-  addItem, removeItem, drawPanel, drawRule, drawCRT,
+  addItem, removeItem, drawPanel, drawRule, drawCRT, isStory, curDiff,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { TILES, drawTile } from './tiles';
@@ -19,6 +19,7 @@ import { Step, BattleOpts, ITEMS } from './story';
 import { POOLS, ENEMIES } from './enemies';
 import { BattleScene } from './battle';
 import { makeInterlude } from './interlude';
+import { STORY_ROUTES } from './storymode';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 const DIRV: Record<Dir, [number, number]> = {
@@ -137,6 +138,11 @@ export class OverworldScene implements Scene {
   hallT = 0;
   hallX = 0; hallY = 0;
   stepT = 0;
+  /* 剧情模式自动行走 */
+  storyIdx = 0;
+  storyActCd = 0;
+  private sidestepDir: [number, number] | null = null;
+  private sidestepT = 0;
 
   constructor(private ctrl: EngineCtrl, mapId: string, tx: number, ty: number, dir: Dir = 'down', bootScript?: string) {
     this.loadMap(mapId, tx, ty, dir, true);
@@ -152,6 +158,8 @@ export class OverworldScene implements Scene {
     this.px = tx * TILE + TILE / 2;
     this.py = ty * TILE + TILE - 8;   // -8 防止在紧邻底边墙的行嵌墙卡死
     this.dir = dir;
+    this.storyIdx = 0;
+    this.storyActCd = 0.4;
     this.entities = [];
     this.chargers = [];
     for (const ed of this.map.entities || []) {
@@ -321,14 +329,15 @@ export class OverworldScene implements Scene {
     }
     if (Input.pressed('filter') && G.flags.suited && G.energy > 0 && !this.filterLock) sfx('filterOn');
 
-    // 移动
+    // 移动（玩家手动优先；剧情模式下无输入时自动行走）
     let dx = 0, dy = 0;
     if (Input.held.has('left')) dx -= 1;
     if (Input.held.has('right')) dx += 1;
     if (Input.held.has('up')) dy -= 1;
     if (Input.held.has('down')) dy += 1;
-    this.moving = !!(dx || dy);
-    if (this.moving) {
+    const manual = !!(dx || dy);
+    this.moving = manual;
+    if (manual) {
       if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
       if (Math.abs(dx) > Math.abs(dy)) this.dir = dx > 0 ? 'right' : 'left';
       else this.dir = dy > 0 ? 'down' : 'up';
@@ -345,6 +354,7 @@ export class OverworldScene implements Scene {
       }
     } else {
       this.animT = 0;
+      if (isStory()) this.storyWalk(dt);
     }
     // 面向切换（不移动时）
     if (!this.moving) {
@@ -383,14 +393,120 @@ export class OverworldScene implements Scene {
     this.updateCam(false);
   }
 
+  /* ================= 剧情模式：自动行走 ================= */
+
+  private storyWalk(dt: number) {
+    if (this.storyActCd > 0) { this.storyActCd -= dt; return; }
+    const route = STORY_ROUTES[this.mapId];
+    if (!route || G.flags['sroute_' + this.mapId]) return;
+    // 跳过条件步
+    let step = route[this.storyIdx];
+    while (step && ((step.needFlag && !G.flags[step.needFlag]) || (step.skipFlag && G.flags[step.skipFlag]))) {
+      this.storyIdx++;
+      step = route[this.storyIdx];
+    }
+    if (!step) { G.flags['sroute_' + this.mapId] = true; return; }
+
+    const tx = step.x * TILE + TILE / 2;
+    const ty = step.y * TILE + TILE - 8;
+    const ddx = tx - this.px, ddy = ty - this.py;
+    const d = Math.hypot(ddx, ddy);
+
+    if (d < 9) {
+      if (step.act === 'interact' && step.actX !== undefined && step.actY !== undefined) {
+        // 对齐到路点精确位置（保证 frontTile 能触及目标格），面向目标格并交互
+        this.px = tx;
+        this.py = ty;
+        const cx = step.x;
+        const cy = step.y;
+        if (step.actX < cx) this.dir = 'left';
+        else if (step.actX > cx) this.dir = 'right';
+        else if (step.actY < cy) this.dir = 'up';
+        else if (step.actY > cy) this.dir = 'down';
+        this.interact();
+        this.storyActCd = 0.55;
+      }
+      this.storyIdx++;
+      if (this.storyIdx >= route.length) G.flags['sroute_' + this.mapId] = true;
+      return;
+    }
+
+    // 寻路：主轴 → 副轴 → 绕行承诺（垂直绕障/后撤脱困）
+    const spd = 94;
+    const mx = Math.abs(ddx) > 3 ? Math.sign(ddx) : 0;
+    const my = Math.abs(ddy) > 3 ? Math.sign(ddy) : 0;
+
+    const tryMove = (ux: number, uy: number): boolean => {
+      if (!ux && !uy) return false;
+      const nx = this.px + ux * spd * dt;
+      const ny = this.py + uy * spd * dt;
+      if (!this.canWalk(nx, ny)) return false;
+      this.px = nx;
+      this.py = ny;
+      this.dir = ux > 0 ? 'right' : ux < 0 ? 'left' : uy > 0 ? 'down' : 'up';
+      this.moving = true;
+      this.animT += dt * 7;
+      this.stepT += dt;
+      if (this.stepT > 0.26) {
+        this.stepT = 0;
+        this.onStep();
+      }
+      return true;
+    };
+
+    if (this.sidestepT > 0 && this.sidestepDir) {
+      // 绕行承诺期内：每帧先重试主轴（一旦畅通立即结束绕行，避免越过路口）
+      this.sidestepT -= dt;
+      const xf = Math.abs(ddx) >= Math.abs(ddy);
+      const primOk = xf ? tryMove(mx, 0) : tryMove(0, my);
+      if (primOk) { this.sidestepT = 0; return; }
+      if (!tryMove(this.sidestepDir[0], this.sidestepDir[1])) {
+        this.sidestepDir = [-this.sidestepDir[1], -this.sidestepDir[0]];
+        if (!tryMove(this.sidestepDir[0], this.sidestepDir[1])) {
+          this.sidestepDir = [-this.sidestepDir[0], -this.sidestepDir[1]];
+          tryMove(this.sidestepDir[0], this.sidestepDir[1]);
+        }
+      }
+      return;
+    }
+
+    // 贪心：距离主导轴优先（避免固定先横后纵导致越过门洞/通道口）
+    const xFirst = Math.abs(ddx) >= Math.abs(ddy);
+    const primary = xFirst ? tryMove(mx, 0) : tryMove(0, my);
+    if (!primary) {
+      const secondary = xFirst ? tryMove(0, my) : tryMove(mx, 0);
+      if (!secondary) {
+        // 主副轴全堵：垂直绕行。优先选朝向目标的一侧，承诺 0.8 秒（短承诺防过冲）
+        const preferS = my <= 0;
+        const perps: [number, number][] = mx !== 0
+          ? (preferS ? [[0, -1], [0, 1]] : [[0, 1], [0, -1]])
+          : (mx <= 0 ? [[-1, 0], [1, 0]] : [[1, 0], [-1, 0]]);
+        let picked: [number, number] | null = null;
+        for (const p of perps) {
+          if (this.canWalk(this.px + p[0] * spd * dt, this.py + p[1] * spd * dt)) { picked = p; break; }
+        }
+        if (!picked) {
+          // 垂直也堵（如 NPC 大碰撞盒贴脸）：后撤脱困 0.6 秒
+          picked = [-mx || 1, 0];
+          if (mx === 0) picked = [0, -my || 1];
+          this.sidestepT = 0.6;
+        } else {
+          this.sidestepT = 0.8;
+        }
+        this.sidestepDir = picked;
+        tryMove(picked[0], picked[1]);
+      }
+    }
+  }
+
   /* 每走一步 */
   private onStep() {
     // 脚步扬尘
     this.particles.spawn(this.px, this.py - 1, 2, this.map.indoor ? '#5a5f66' : '#6b6353', 16, 2, 0.38, -60);
     const l = this.legendAt(Math.floor(this.px / TILE), Math.floor((this.py - 6) / TILE));
-    if (l?.enc && this.map.enc && this.encCd <= 0) {
+    if (l?.enc && this.map.enc && this.encCd <= 0 && !isStory()) {
       this.encSteps++;
-      if (rng() < this.map.enc.rate) {
+      if (rng() < this.map.enc.rate * curDiff().encMul) {
         this.encSteps = 0;
         this.startEncounter();
       }
@@ -576,14 +692,14 @@ export class OverworldScene implements Scene {
       if (e.caughtCd > 0) e.caughtCd -= dt;
 
       if (e.type === 'mtf') {
-        // 视野检测
+        // 视野检测（剧情模式：潜行免疫，猎手无视不存在的人）
         const dxp = px - e.x, dyp = py - e.y;
         const d = Math.hypot(dxp, dyp);
         const [fx, fy] = DIRV[e.dir];
         const conePx = (e.def.cone || 4) * TILE;
         const facing = (dxp * fx + dyp * fy) / (d || 1);
         if (e.state === 'patrol' && d < conePx && facing > 0.55) {
-          if (!this.filtering) {
+          if (!this.filtering && !isStory()) {
             e.state = 'alert';
             e.alertT = 1.0;
             sfx('warn');
@@ -606,11 +722,11 @@ export class OverworldScene implements Scene {
           if (this.entCanWalk(nx, e.y)) e.x = nx;
           if (this.entCanWalk(e.x, ny)) e.y = ny;
           e.dir = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a)) ? (Math.cos(a) > 0 ? 'right' : 'left') : (Math.sin(a) > 0 ? 'down' : 'up');
-          if (this.filtering || this.map.prologue) {
+          if (this.filtering || this.map.prologue || isStory()) {
             e.alertT -= dt;
             if (e.alertT < -1.6) e.state = 'patrol';
           }
-          if (dist(px, py, e.x, e.y) < 26 && e.caughtCd <= 0) {
+          if (!isStory() && dist(px, py, e.x, e.y) < 26 && e.caughtCd <= 0) {
             // 序章：无护具被发现 = 死亡
             if (this.map.prologue) {
               if (!this.deathPending) {
@@ -646,8 +762,8 @@ export class OverworldScene implements Scene {
           }
         }
       } else if (e.type === 'flickerer') {
-        // 闪烁者：哭泣天使。玩家迈步且雕像不在玩家视线扇区内时逼近
-        if (this.moving && this.stepT < 0.05) {
+        // 闪烁者：哭泣天使。玩家迈步且雕像不在玩家视线扇区内时逼近（剧情模式：静止不扰）
+        if (this.moving && this.stepT < 0.05 && !isStory()) {
           const dxp = e.x - px, dyp = e.y - py;
           const d = Math.hypot(dxp, dyp);
           if (d < TILE * 8) {
@@ -840,7 +956,12 @@ export class OverworldScene implements Scene {
           if (!hasDoc(st.id)) { addDoc(st.id); sfx('save'); }
           break;
         }
-        case 'hp': { changeHp(st.d); break; }
+        case 'hp': {
+          // 剧情模式：剧情扣血同样不会致死
+          if (isStory() && st.d < 0) changeHp(Math.max(st.d, 1 - G.hp));
+          else changeHp(st.d);
+          break;
+        }
         case 'sanity': { changeSanity(st.d); break; }
         case 'energy': { G.energy = clamp(G.energy + st.d, 0, 100); break; }
         case 'battle': {
@@ -1286,6 +1407,16 @@ export class OverworldScene implements Scene {
     const docTxt = `◈ 档案 ${G.docs.length}/${DOC_COUNT}`;
     drawPanel(g, W - 132, y, 122, 24, { alpha: 0.6, border: '#232a33', accent: 'none' });
     drawText(g, docTxt, W - 122, y + 6, anyNew ? PAL.yellow : PAL.cyan, 11, true);
+    // 剧情模式角标（与战斗画面一致，便于确认当前处于自动演出）
+    if (isStory()) {
+      const sy = y - 28;
+      drawPanel(g, W - 132, sy, 122, 24, { alpha: 0.55, border: 'rgba(88,214,200,0.45)', accent: 'none' });
+      const pulse = 0.75 + Math.sin(this.time * 3) * 0.25;
+      g.globalAlpha = pulse;
+      drawText(g, '▶', W - 124, sy + 6, PAL.cyan, 11, true);
+      g.globalAlpha = 1;
+      drawText(g, '剧情 · 自动演出', W - 108, sy + 6, PAL.cyan, 11, true);
+    }
   }
 }
 

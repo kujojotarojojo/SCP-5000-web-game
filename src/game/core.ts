@@ -229,6 +229,47 @@ export let G: GameState = newGame();
 export function setG(s: GameState) { G = s; }
 export function resetG() { G = newGame(); }
 
+/* ---------------- 难度 & 剧情模式 & 命名 ---------------- */
+
+export interface DiffParams {
+  label: string; desc: string;
+  dmgMul: number;      // 敌方弹幕伤害倍率
+  spdMul: number;      // 弹幕速度倍率
+  rateMul: number;     // 弹幕生成间隔倍率（越大越疏）
+  hpBonus: number;     // 开局生命上限增减
+  barSpeed: number;    // 攻击条速度
+  atkMul: number;      // 我方伤害倍率
+  encMul: number;      // 随机遇敌率倍率
+  pacBonus: number;    // 行动驯服额外增长
+}
+
+export const DIFFS: Record<string, DiffParams> = {
+  easy: {
+    label: '简单', desc: '弹幕更稀更慢，伤害降低，生命上限+10。安心看故事。',
+    dmgMul: 0.6, spdMul: 0.85, rateMul: 1.3, hpBonus: 10, barSpeed: 470, atkMul: 1.15, encMul: 0.6, pacBonus: 1,
+  },
+  normal: {
+    label: '普通', desc: '标准的旅途。基金会当年就是这么被安排的。',
+    dmgMul: 1, spdMul: 1, rateMul: 1, hpBonus: 0, barSpeed: 560, atkMul: 1, encMul: 1, pacBonus: 0,
+  },
+  hard: {
+    label: '困难', desc: '弹幕更密更快，伤害提高，生命上限-4。他们不是在演习。',
+    dmgMul: 1.35, spdMul: 1.18, rateMul: 0.78, hpBonus: -4, barSpeed: 660, atkMul: 0.9, encMul: 1.5, pacBonus: 0,
+  },
+};
+
+export function curDiff(): DiffParams {
+  return DIFFS[G.flags?.difficulty] || DIFFS.normal;
+}
+
+/** 剧情模式（自动演出）：对话/选择/战斗自动运行 */
+export function isStory(): boolean { return !!G.flags.storyMode; }
+
+/** 玩家注册名（命名彩蛋用） */
+export function playerName(): string {
+  return (G.flags.playerName as string) || '皮特罗·威尔逊';
+}
+
 export function addItem(id: string, n = 1) {
   if (ITEM_KIND[id] === 'key') {
     if (!G.keyItems.includes(id)) G.keyItems.push(id);
@@ -449,6 +490,7 @@ export class DialogBox {
   private blipT = 0;
   private cb: (() => void) | null = null;
   animT = 0;
+  private autoT = 0;          // 剧情模式自动推进计时
 
   open(text: string | string[], who: string, cb?: () => void) {
     const arr = Array.isArray(text) ? text : [text];
@@ -457,10 +499,21 @@ export class DialogBox {
     this.active = true;
     this.who = who; this.cb = cb || null;
     this.animT = 0;
+    this.autoT = 0;
   }
 
   get finishedPage() {
     return this.pages.length === 0 || this.chars >= this.pages[this.pageIdx].join('').length;
+  }
+
+  private advancePage() {
+    if (this.pageIdx < this.pages.length - 1) {
+      this.pageIdx++; this.chars = 0; this.charT = 0; this.autoT = 0;
+    } else {
+      this.active = false;
+      const cb = this.cb; this.cb = null;
+      if (cb) cb();
+    }
   }
 
   update(dt: number) {
@@ -476,14 +529,13 @@ export class DialogBox {
         if (this.blipT % 2 === 0) sfxBlip();
       }
       if (Input.pressed('confirm') || Input.pressed('cancel')) this.chars = total;
+    } else if (isStory()) {
+      // 剧情模式：自动翻页 / 自动关闭
+      this.autoT += dt;
+      if (Input.pressed('confirm')) this.advancePage();
+      else if (this.autoT > (this.pageIdx < this.pages.length - 1 ? 0.85 : 0.55)) this.advancePage();
     } else if (Input.pressed('confirm')) {
-      if (this.pageIdx < this.pages.length - 1) {
-        this.pageIdx++; this.chars = 0; this.charT = 0;
-      } else {
-        this.active = false;
-        const cb = this.cb; this.cb = null;
-        if (cb) cb();
-      }
+      this.advancePage();
     }
   }
 
@@ -554,10 +606,14 @@ export class ChoiceBox {
   sel = 0;
   private cb: ((id: string) => void) | null = null;
   private title = '';
+  private autoT = 0;          // 剧情模式自动选择计时
 
   open(title: string, opts: ChoiceOpt[], cb: (id: string) => void) {
     this.title = title; this.opts = opts; this.sel = 0;
     this.cb = cb; this.active = true;
+    this.autoT = 0;
+    // 剧情模式预选中倾向项，让玩家看清即将选什么
+    if (isStory()) this.sel = storyPick(opts, title);
   }
 
   update(_dt: number) {
@@ -570,6 +626,21 @@ export class ChoiceBox {
       this.active = false;
       const cb = this.cb; this.cb = null;
       if (cb) cb(o.id);
+      return;
+    }
+    // 剧情模式：延时自动选择
+    if (isStory()) {
+      this.autoT += _dt;
+      if (this.autoT > 1.15) {
+        const idx = storyPick(this.opts, this.title);
+        this.sel = idx;
+        const o = this.opts[idx];
+        if (!o.locked) {
+          this.active = false;
+          const cb = this.cb; this.cb = null;
+          if (cb) cb(o.id);
+        }
+      }
     }
   }
 
@@ -594,6 +665,16 @@ export class ChoiceBox {
       ty += rowH;
     });
   }
+}
+
+/** 剧情模式的自动选择策略：终选选「跳下」（结局A），其余选第一个非危险项 */
+export function storyPick(opts: ChoiceOpt[], title: string): number {
+  if (title.includes('最后') || title.includes('抉择')) {
+    const j = opts.findIndex((o) => o.id === 'jump');
+    if (j >= 0) return j;
+  }
+  const safe = opts.findIndex((o) => !o.danger && !o.locked);
+  return safe >= 0 ? safe : 0;
 }
 
 /** 音效钩子（engine 注入） */

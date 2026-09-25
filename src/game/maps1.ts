@@ -391,6 +391,12 @@ export const MAPS_A: Record<string, MapDef> = {
     doors: [
       { x: 7, y: 9, to: 'greenwater', tx: 33, ty: 10, silent: true },
       { x: 8, y: 9, to: 'greenwater', tx: 33, ty: 10, silent: true },
+      // 东门：电台修复 + 队长战后，天亮出发 → Site-19（44号国道）
+      {
+        x: 15, y: 4, to: 's19_out', tx: 33, ty: 4, silent: true,
+        needFlag: 'radio_fixed',
+        lockedText: '（东边的天还没亮。电台的事还没办完——先修电台。）',
+      },
     ],
     onEnter: 'safehouseIntro',
   },
