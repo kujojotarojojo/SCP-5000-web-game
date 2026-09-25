@@ -2408,6 +2408,229 @@ const PROP_PA = [
   '....kkkkk.......',
 ];
 
+/* ---- 扩展包 C：环境动画加量 ---- */
+
+/* 燃烧油桶（两帧火焰，篝火强化版） */
+const PROP_FBARREL_0 = [
+  '.....F...F......',
+  '....FlF..F..F...',
+  '....FFlFF.F.F...',
+  '...FllFFlFFlF...',
+  '...FlFFllFFlF...',
+  '....FFlFFF.F....',
+  '....klllkk......',
+  '...kMMMMMMk.....',
+  '..kMmMMMMmMk....',
+  '..kMMMMMMMMk....',
+  '..kMmMllMmMk....',
+  '..kMMMllMMMk....',
+  '..kmMMMMMMmk....',
+  '...kkkkkkkk.....',
+];
+const PROP_FBARREL_1 = [
+  '.......F...F....',
+  '..F...FlF..F....',
+  '..lF..FFlFF.....',
+  '...FFllFFlFF....',
+  '...FlFFFllFF....',
+  '....FFlFFF......',
+  '....klllkk......',
+  '...kMMMMMMk.....',
+  '..kMmMMMMmMk....',
+  '..kMMMMMMMMk....',
+  '..kMmMllMmMk....',
+  '..kMMMllMMMk....',
+  '..kmMMMMMMmk....',
+  '...kkkkkkkk.....',
+];
+
+/* 蒸汽喷口（两帧：地格栅 + 蒸汽丝） */
+const PROP_STEAM_0 = [
+  '..ww.....ww.....',
+  '..wWw...wWw.....',
+  '...ww....ww.....',
+  '....w......w....',
+  '................',
+  '................',
+  '................',
+  '.kkkkkkkkkkkkk..',
+  'kGgGGgGGgGGgGGk.',
+  '.kkkkkkkkkkkkk..',
+];
+const PROP_STEAM_1 = [
+  '.....ww.....ww..',
+  '....wWw....wWw..',
+  '.....ww.....ww..',
+  '......w......w..',
+  '................',
+  '................',
+  '................',
+  '.kkkkkkkkkkkkk..',
+  'kGgGGgGGgGGgGGk.',
+  '.kkkkkkkkkkkkk..',
+];
+
+/* 红绿灯（两帧：黄灯闪烁——末世约定俗成的警示闪烁） */
+const PROP_TLIGHT_0 = [
+  '.....kkkkkk.....',
+  '.....kgEEgk.....',
+  '.....kkkkkk.....',
+  '.....kgllgk.....',
+  '.....kkkkkk.....',
+  '.....kgzgzk.....',
+  '.....kkkkkk.....',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kqqqk......',
+  '....kkkkkkk.....',
+];
+const PROP_TLIGHT_1 = [
+  '.....kkkkkk.....',
+  '.....kgEEgk.....',
+  '.....kkkkkk.....',
+  '.....kggggk.....',
+  '.....kkkkkk.....',
+  '.....kgzgzk.....',
+  '.....kkkkkk.....',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '......kqk.......',
+  '.....kqqqk......',
+  '....kkkkkkk.....',
+];
+
+/* 霓虹招牌（两帧：通电亮管 / 老化断路闪烁） */
+const PROP_NEON_0 = [
+  '..kkkkkkkkkkkk..',
+  '.kqqqqqqqqqqqqk.',
+  '.kqq....x....qk.',
+  '.kqq...xpx...qk.',
+  '.kqq..xpxpx..qk.',
+  '.kqq.xpxpxpx.qk.',
+  '.kqq....p....qk.',
+  '.kqqqqqqqqqqqqk.',
+  '.kkkkkkkkkkkkkk.',
+  '..kqqqk..kqqqk..',
+  '...kkk....kkk...',
+];
+const PROP_NEON_1 = [
+  '..kkkkkkkkkkkk..',
+  '.kqqqqqqqqqqqqk.',
+  '.kqq....q....qk.',
+  '.kqq...qpq...qk.',
+  '.kqq..qpqpq..qk.',
+  '.kqq.qpqpqpq.qk.',
+  '.kqq....p....qk.',
+  '.kqqqqqqqqqqqqk.',
+  '.kkkkkkkkkkkkkk.',
+  '..kqqqk..kqqqk..',
+  '...kkk....kkk...',
+];
+
+/* 电视机（雪花由运行时动态绘制） */
+const PROP_TV = [
+  '..kkkkkkkkkkkk..',
+  '.kGGGGGGGGGGGGk.',
+  '.kGkkkkkkkkkkGk.',
+  '.kGkvvvvvvvvkGk.',
+  '.kGkvvvvvvvvkGk.',
+  '.kGkvvvvvvvvkGk.',
+  '.kGkkkkkkkkkkGk.',
+  '.kGGGGGGGGGGGGk.',
+  '.kGGGGkkkkGGGGk.',
+  '.kGGGGkGGkGGGGk.',
+  '.kkkkkkkkkkkkkk.',
+  '...kqk....kqk...',
+  '...kk......kk...',
+];
+
+/* 异常残光（两帧：普纽玛域渗出物的微弱脉动） */
+const PROP_ANOM_0 = [
+  '................',
+  '......m.m.......',
+  '...m..c..m......',
+  '....mcXcm.......',
+  '..m.cXXc..m.....',
+  '....mcXcm..m....',
+  '...m..c..m......',
+  '......m.m.......',
+  '................',
+];
+const PROP_ANOM_1 = [
+  '................',
+  '...m........m...',
+  '......m.c.......',
+  '...m.mcXcm......',
+  '....ccXXcc.m....',
+  '..m.mcXcm.......',
+  '......m.c.......',
+  '...m........m...',
+  '................',
+];
+
+/* 闷烧残骸（两帧：余烬明灭 + 持续冒烟源） */
+const PROP_SMOLDER_0 = [
+  '................',
+  '....f......f....',
+  '...kfk..f.kfk...',
+  '..ksfkfkfkfsk...',
+  '.ksfsSfsSfsfsk..',
+  '.kfsSlfflSfsfk..',
+  'kkfsffSfffsfkk..',
+  '..kkkkkkkkkk....',
+];
+const PROP_SMOLDER_1 = [
+  '................',
+  '......f...f.....',
+  '...kfk..f..kfk..',
+  '..ksfkfkfkfsk...',
+  '.ksfsSfsSfsfsk..',
+  '.kfsSffSffSfsk..',
+  'kkfslffSfflfkk..',
+  '..kkkkkkkkkk....',
+];
+
+/* 老鼠（两帧窜行，城市环境生物） */
+const PROP_RAT_0 = [
+  '............',
+  '......kk..k.',
+  '...kkkNNkkE.',
+  '..kNNNnnnkk.',
+  '.kqk..kk....',
+];
+const PROP_RAT_1 = [
+  '............',
+  '......kk....',
+  '...kkkNNkkE.',
+  '..kNNNnnnkk.',
+  '.....kqk.k..',
+];
+
 /* ============================================================
  * 注册表
  * ============================================================ */
@@ -2587,6 +2810,22 @@ export function initSprites() {
   add('p_freezer', PROP_FREEZER);
   add('p_checkout', PROP_CHECKOUT);
   add('p_pa', PROP_PA);
+  // ---- 扩展包 C：环境动画加量 ----
+  add('p_fbarrel_0', PROP_FBARREL_0);
+  add('p_fbarrel_1', PROP_FBARREL_1);
+  add('p_steam_0', PROP_STEAM_0);
+  add('p_steam_1', PROP_STEAM_1);
+  add('p_tlight_0', PROP_TLIGHT_0);
+  add('p_tlight_1', PROP_TLIGHT_1);
+  add('p_neon_0', PROP_NEON_0);
+  add('p_neon_1', PROP_NEON_1);
+  add('p_tv', PROP_TV);
+  add('p_anom_0', PROP_ANOM_0);
+  add('p_anom_1', PROP_ANOM_1);
+  add('p_smolder_0', PROP_SMOLDER_0);
+  add('p_smolder_1', PROP_SMOLDER_1);
+  add('p_rat_0', PROP_RAT_0);
+  add('p_rat_1', PROP_RAT_1);
 }
 
 /** 绘制精灵（锚点：底部中心；flip=水平翻转） */

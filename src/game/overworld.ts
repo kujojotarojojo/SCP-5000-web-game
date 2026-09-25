@@ -5,7 +5,7 @@
  * ============================================================ */
 
 import {
-  Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng,
+  Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng, CFG,
   DialogBox, ChoiceBox, Particles, Rings, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
   addItem, removeItem, drawPanel, drawRule, drawCRT, isStory, curDiff,
 } from './core';
@@ -26,6 +26,8 @@ type Dir = 'up' | 'down' | 'left' | 'right';
 const DIRV: Record<Dir, [number, number]> = {
   up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
 };
+/** 环境生物（0乌鸦 / 1风滚草 / 2飞蛾 / 3老鼠） */
+interface AmbLife { kind: number; x: number; y: number; vx: number; vy: number; ph: number; life: number; lx?: number; ly?: number }
 
 /* 墙体投影贴图（预烘焙，避免每帧创建渐变） */
 let SHADOW_IMG: HTMLCanvasElement | null = null;
@@ -128,7 +130,7 @@ export class OverworldScene implements Scene {
   rings = new Rings();
   ambMotes: { x: number; y: number; vx: number; vy: number; ph: number }[] = [];
   /* 环境生物（0乌鸦 1风滚草 2飞蛾）—— 让世界活起来 */
-  ambLife: { kind: number; x: number; y: number; vx: number; vy: number; ph: number; life: number; lx?: number; ly?: number }[] = [];
+  ambLife: AmbLife[] = [];
   /* 天气系统 */
   weather = new Weather();
   /* 场上光源（篝火/路灯）：飞蛾轨道中心 */
@@ -226,14 +228,21 @@ export class OverworldScene implements Scene {
         });
       }
     }
+    // 城镇老鼠：贴地窜行（废弃人居地的清道夫）
+    if (/greenwater|jrn_city|jrn_market|jrn_coast/.test(this.mapId)) {
+      for (let i = 0; i < 3; i++) {
+        this.ambLife.push({ kind: 3, x: 0, y: 0, vx: 60, vy: 0.2 + rng() * 1.4, ph: rng() * 7, life: 1e9 });
+        this.ratRelocate(this.ambLife[this.ambLife.length - 1]);
+      }
+    }
     // 光源扫描（篝火/路灯）→ 生成绕灯飞蛾
     this.lightSpots = [];
     for (let y = 0; y < this.map.rows.length; y++) {
       for (let x = 0; x < this.map.rows[y].length; x++) {
         const l = this.map.legend[this.map.rows[y][x]];
         const prop = l?.prop || '';
-        if (prop === 'p_fire_0') this.lightSpots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE - 14, fire: true });
-        else if (prop === 'p_lamp') this.lightSpots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE - 34, fire: false });
+        if (prop === 'p_fire_0' || prop === 'p_fbarrel_0') this.lightSpots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE - 14, fire: true });
+        else if (prop === 'p_lamp' || prop === 'p_neon_0') this.lightSpots.push({ x: x * TILE + TILE / 2, y: y * TILE + TILE - 34, fire: false });
       }
     }
     let moths = 0;
@@ -604,6 +613,10 @@ export class OverworldScene implements Scene {
   private onStep() {
     // 脚步扬尘
     this.particles.spawn(this.px, this.py - 1, 2, this.map.indoor ? '#5a5f66' : '#6b6353', 16, 2, 0.38, -60);
+    // 雨中脚步溅花
+    if (this.weather.kind === 'rain' || this.weather.kind === 'storm') {
+      this.particles.spawn(this.px, this.py - 1, 3, '#9cb8d8', 24, 1, 0.3, 90);
+    }
     const l = this.legendAt(Math.floor(this.px / TILE), Math.floor((this.py - 6) / TILE));
     if (l?.enc && this.map.enc && this.encCd <= 0 && !isStory()) {
       this.encSteps++;
@@ -1146,6 +1159,22 @@ export class OverworldScene implements Scene {
 
   /* ================= 环境生物（乌鸦/风滚草） ================= */
 
+  /** 老鼠安置：在可行走格子上落点 */
+  private ratRelocate(a: AmbLife) {
+    for (let tries = 0; tries < 40; tries++) {
+      const tx = 1 + Math.floor(rng() * (this.map.rows[0].length - 2));
+      const ty = 1 + Math.floor(rng() * (this.map.rows.length - 2));
+      if (!this.solidAt(tx, ty)) {
+        a.x = tx * TILE + TILE / 2;
+        a.y = ty * TILE + TILE - 6;
+        a.vx = (rng() < 0.5 ? -1 : 1) * (55 + rng() * 45);
+        a.lx = 0;
+        a.vy = 0;
+        return;
+      }
+    }
+  }
+
   private updateAmbLife(dt: number) {
     const mw = this.map.rows[0].length * TILE + 80;
     const mh = this.map.rows.length * TILE;
@@ -1168,6 +1197,37 @@ export class OverworldScene implements Scene {
         const r = a.vy + Math.sin(a.ph * 0.9) * 4;
         a.x = (a.lx ?? a.x) + Math.cos(a.ph) * r;
         a.y = (a.ly ?? a.y) + Math.sin(a.ph) * r * 0.55 - 6;
+      } else if (a.kind === 3) {
+        // 老鼠：疾窜-停顿-再窜；vy>0 为停顿倒计时，lx 为纵向速度
+        if (a.vy > 0) {
+          a.vy -= dt;
+          if (a.vy <= 0) {
+            a.vx = (rng() < 0.5 ? -1 : 1) * (58 + rng() * 44);
+            a.lx = (rng() - 0.5) * 30;
+          }
+        } else {
+          a.x += a.vx * dt;
+          a.y += (a.lx ?? 0) * dt;
+          if (this.solidAt(Math.floor(a.x / TILE), Math.floor((a.y + 6) / TILE))) {
+            this.ratRelocate(a);   // 卡进墙体：整体重新安置
+          } else {
+            const ahead = this.solidAt(Math.floor((a.x + Math.sign(a.vx) * 14) / TILE), Math.floor((a.y + 6) / TILE));
+            const upAhead = this.solidAt(Math.floor(a.x / TILE), Math.floor((a.y + 6 + Math.sign(a.lx ?? 1) * 14) / TILE));
+            if (ahead || upAhead) {
+              if (ahead) a.vx = -a.vx;
+              if (upAhead) a.lx = -(a.lx ?? 0);
+              a.vy = 0.25 + rng() * 0.5;
+            } else if (rng() < dt * 0.7) {
+              a.vy = 0.4 + rng() * 1.2;
+            }
+          }
+          const mwx = this.map.rows[0].length * TILE;
+          const mhx = this.map.rows.length * TILE;
+          if (a.x < 16) { a.x = 16; a.vx = Math.abs(a.vx); }
+          if (a.x > mwx - 16) { a.x = mwx - 16; a.vx = -Math.abs(a.vx); }
+          if (a.y < 44) { a.y = 44; a.lx = Math.abs(a.lx ?? 1); }
+          if (a.y > mhx - 20) { a.y = mhx - 20; a.lx = -Math.abs(a.lx ?? 1); }
+        }
       } else {
         // 风滚草：滚动 + 弹跳，撞墙反弹
         a.x += a.vx * dt;
@@ -1214,6 +1274,17 @@ export class OverworldScene implements Scene {
             g.globalAlpha = blink * 0.4;
             g.fillRect(Math.round(dx) - 1, Math.round(dy) - 1, 4, 4);
             g.globalAlpha = 1;
+          },
+        });
+      } else if (a.kind === 3) {
+        // 老鼠：停顿时嗅探颤动，窜行时两帧交替
+        const frame = a.vy > 0 ? 0 : Math.floor(a.ph * 11) % 2;
+        const sniff = a.vy > 0 ? Math.sin(a.ph * 16) * 0.8 : 0;
+        draws.push({
+          y: dy,
+          fn: () => {
+            drawShadow(g, dx, dy, 5);
+            drawSprite(g, 'p_rat_' + frame, dx, dy + sniff, 1, (a.vx ?? 1) < 0);
           },
         });
       } else {
@@ -1454,17 +1525,27 @@ export class OverworldScene implements Scene {
         }
         if (l.doorFlag && G.flags[l.doorFlag]) continue;   // 门已开
         if (l.doorKey && G.flags[`dk_${this.mapId}_${tx}_${ty}`]) continue;
-        if (propKey && SPR[propKey]) {
-          let key = propKey;
+        // 门：直接注册键，或存在 _0/_1 动画帧对的基名（修复：p_lamp/p_server/p_camera/p_terminal/p_spark 基名曾被挡住不渲染）
+        const hasAnimPair = !!(SPR[propKey + '_0'] && SPR[propKey + '_1']);
+        if (propKey && (SPR[propKey] || hasAnimPair)) {
+          let key = SPR[propKey] ? propKey : propKey + '_0';
           // 摇摆道具：树冠慢速摆动（区别于通用 3.2fps，风感更自然）
           const swayHz = key === 'p_tree' ? 0.55 : key === 'p_deadtree' ? 0.4 : 0;
-          if (swayHz > 0 && SPR[key + '_1']) {
-            key += '_' + (Math.floor(this.time * swayHz * 2) % 2);
-          } else if (SPR[key + '_1']) {
-            // 动画道具：存在 _1 帧则自动切换（p_lamp → p_lamp_0/1；p_fire_0 → p_fire_0/1）
-            key += '_' + (Math.floor(this.time * 3.2) % 2);
-          } else if (key.endsWith('_0') && SPR[key.slice(0, -2) + '_1']) {
-            key = key.slice(0, -2) + '_' + (Math.floor(this.time * 3.2) % 2);
+          // 动画基础名（p_lamp_0 / p_lamp → p_lamp；p_fire_0 → p_fire）
+          const base = key.endsWith('_0') && SPR[key.slice(0, -2) + '_1'] ? key.slice(0, -2) : key;
+          if (swayHz > 0 && SPR[base + '_1']) {
+            key = base + '_' + (Math.floor(this.time * swayHz * 2) % 2);
+          } else if (SPR[base + '_1']) {
+            // 各道具专属帧率：火焰快、蒸汽慢、红绿灯闪烁、余烬明灭（默认 3.2fps）
+            const fps = base === 'p_fbarrel' ? 8 : base === 'p_steam' ? 1.7 : base === 'p_tlight' ? 0.85
+              : base === 'p_anom' ? 1.1 : base === 'p_smolder' ? 0.75 : 3.2;
+            key = base + '_' + (Math.floor(this.time * fps) % 2);
+          }
+          // 霓虹招牌：不规则断路闪烁（老化镇流器质感，非等周期）
+          if (base === 'p_neon') {
+            const h = ((tx * 73 + ty * 131) % 97) / 97;
+            const cyc = (this.time * 0.45 + h * 5) % 5;
+            key = cyc < 4.2 || cyc > 4.62 ? 'p_neon_0' : 'p_neon_1';
           }
           const dx = tx * TILE + TILE / 2, dy = ty * TILE + TILE;
           // 055 节点光晕
@@ -1508,6 +1589,96 @@ export class OverworldScene implements Scene {
             g.globalAlpha = gl * 0.9;
             g.beginPath(); g.arc(dx, dy - 34, 14, 0, Math.PI * 2); g.fill();
             g.globalAlpha = 1;
+          }
+          // 燃烧油桶：火光呼吸 + 飞散火星（比篝火更旺）
+          if (key.startsWith('p_fbarrel')) {
+            const fl = 0.12 + Math.sin(this.time * 8 + tx * 1.7) * 0.04 + Math.sin(this.time * 15 + ty) * 0.025;
+            g.globalAlpha = fl;
+            g.fillStyle = '#e08a3c';
+            g.beginPath(); g.arc(dx, dy - 20, 32, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = fl * 1.3;
+            g.beginPath(); g.arc(dx, dy - 20, 18, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+            if (rng() < 0.6) {
+              this.particles.spawn(dx + (rng() - 0.5) * 10, dy - 24, 1, rng() < 0.5 ? '#e08a3c' : '#f0b054', 18, 1, 0.7, -52);
+            }
+          }
+          // 蒸汽喷口：周期性喷发白雾（约 2.5s 一轮，相位按格子错开）
+          if (base === 'p_steam') {
+            const h = ((tx * 41 + ty * 67) % 89) / 89;
+            const cyc = (this.time * 0.4 + h) % 1;
+            if (cyc < 0.2 && rng() < 0.55) {
+              this.particles.spawn(dx + (rng() - 0.5) * 6, dy - 9, 1, rng() < 0.65 ? '#dfe6ea' : '#b9c4cc', 18, 2, 1.1, -26);
+            }
+          }
+          // 红绿灯（亮帧）：琥珀灯罩辉光
+          if (key === 'p_tlight_0') {
+            const gl = 0.1 + Math.sin(this.time * 3) * 0.03;
+            g.globalAlpha = gl;
+            g.fillStyle = '#ffd98a';
+            g.beginPath(); g.arc(dx, dy - 42, 15, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          // 霓虹招牌（亮帧）：青紫辉光
+          if (key === 'p_neon_0') {
+            const gl = 0.09 + Math.sin(this.time * 2.6 + tx) * 0.025;
+            g.globalAlpha = gl;
+            g.fillStyle = '#7ad4e8';
+            g.beginPath(); g.arc(dx, dy - 16, 24, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          // 电视机：曲蓝辉光（高频微闪，雪花的背面光）
+          if (key === 'p_tv') {
+            const gl = 0.05 + Math.sin(this.time * 27 + tx * 9) * 0.02;
+            g.globalAlpha = gl;
+            g.fillStyle = '#9fc4e8';
+            g.beginPath(); g.arc(dx, dy - 16, 22, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          // 异常残光：普纽玛脉动辉光 + 上浮微尘
+          if (base === 'p_anom') {
+            const pl = 0.5 + Math.sin(this.time * 1.8 + (tx + ty) * 0.9) * 0.3;
+            g.globalAlpha = pl * 0.16;
+            g.fillStyle = '#58d6c8';
+            g.beginPath(); g.arc(dx, dy - 8, 20, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = pl * 0.3;
+            g.beginPath(); g.arc(dx, dy - 8, 9, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+            if (rng() < 0.05) {
+              this.particles.spawn(dx + (rng() - 0.5) * 14, dy - 6, 1, rng() < 0.6 ? '#58d6c8' : '#8fe8dc', 10, 1, 1.4, -12);
+            }
+          }
+          // 闷烧残骸：余烬红光 + 缓升青烟
+          if (base === 'p_smolder') {
+            const em = 0.05 + Math.sin(this.time * 2.1 + tx * 2.7) * 0.02;
+            g.globalAlpha = em;
+            g.fillStyle = '#c86a3c';
+            g.beginPath(); g.arc(dx, dy - 5, 16, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+            if (rng() < 0.14) {
+              this.particles.spawn(dx + (rng() - 0.5) * 12, dy - 10, 1, rng() < 0.7 ? '#6a7480' : '#8a949e', 8, 2, 2.6, -9);
+            }
+          }
+          // 电视机：雪花屏动态噪点（覆盖层，需画在精灵之上 → 自定义入队）
+          if (key === 'p_tv') {
+            draws.push({
+              y: dy + 0.1,
+              fn: () => {
+                drawSprite(g, 'p_tv', dx, dy);
+                const sx = dx - 8, sy = dy - 20;
+                for (let i = 0; i < 13; i++) {
+                  const n = rng();
+                  g.fillStyle = n < 0.35 ? '#e8f0f4' : n < 0.7 ? '#9fb2c0' : '#54646f';
+                  g.fillRect(Math.round(sx + rng() * 16), Math.round(sy + rng() * 8), 1, 1);
+                }
+                // 偶发水平撕裂亮线（老显像管滚屏）
+                if (rng() < 0.07) {
+                  g.fillStyle = 'rgba(232,240,244,0.45)';
+                  g.fillRect(Math.round(sx), Math.round(sy + rng() * 8), 16, 1);
+                }
+              },
+            });
+            continue;
           }
           draws.push({ y: dy, fn: () => drawSprite(g, key, dx, dy) });
         }
