@@ -3,10 +3,10 @@ import { Choice, GameSnapshot, Scene } from '../types';
 import { DOC_LIST } from './documents';
 
 const BG = {
-  database: '/images/scenes/database.png',
-  pit: '/images/scenes/pit.png',
-  endingA: '/images/scenes/ending_a.png',
-  endingB: '/images/scenes/ending_b.png',
+  database: 'images/scenes/database.png',
+  pit: 'images/scenes/pit.png',
+  endingA: 'images/scenes/ending_a.png',
+  endingB: 'images/scenes/ending_b.png',
 };
 
 /** 终章：Site-62C */
@@ -281,7 +281,7 @@ export const SYSTEM_SCENES: Scene[] = [
   {
     id: 'sys_death',
     chapter: 'system',
-    bg: '/images/scenes/site06.png',
+    bg: 'images/scenes/site06.png',
     location: '信号丢失',
     text: [
       '【生物电信号归零】',

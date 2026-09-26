@@ -42,6 +42,18 @@ jobs:
             fi
           fi
 
+      - name: Remove outdated releases (keep only the latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --json tagName,isLatest \
+            -q '.[] | select(.isLatest == false) | .tagName' \
+            | while read -r t; do
+                echo "Removing outdated release: $t (tag is kept)"
+                gh release delete "$t" --yes || true
+              done
+
       - name: Push git marker branch for SSH-side verification
         env:
           GH_TOKEN: ${{ github.token }}

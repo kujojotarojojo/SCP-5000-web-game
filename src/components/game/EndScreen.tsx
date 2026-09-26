@@ -25,8 +25,8 @@ export function EndScreen() {
   const isTrue = ending.endingKind === 'true';
   const bg =
     ending.endingKind === 'b'
-      ? '/images/scenes/ending_b.png'
-      : '/images/scenes/ending_a.png';
+      ? 'images/scenes/ending_b.png'
+      : 'images/scenes/ending_a.png';
 
   return (
     <div className="relative w-full h-full overflow-y-auto scp-scrollbar">

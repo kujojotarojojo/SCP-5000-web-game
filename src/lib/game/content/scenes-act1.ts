@@ -1,10 +1,10 @@
 import { Choice, GameSnapshot, Scene } from '../types';
 
 const BG = {
-  wasteland: '/images/scenes/wasteland.png',
-  safehouse: '/images/scenes/safehouse.png',
-  radio: '/images/scenes/radio.png',
-  mtf: '/images/scenes/mtf.png',
+  wasteland: 'images/scenes/wasteland.png',
+  safehouse: 'images/scenes/safehouse.png',
+  radio: 'images/scenes/radio.png',
+  mtf: 'images/scenes/mtf.png',
 };
 
 /** 第一幕：荒野中的真相碎片 */

@@ -1,9 +1,9 @@
 import { Choice, GameSnapshot, Scene } from '../types';
 
 const BG = {
-  site19: '/images/scenes/site19.png',
-  database: '/images/scenes/database.png',
-  bright: '/images/scenes/bright.png',
+  site19: 'images/scenes/site19.png',
+  database: 'images/scenes/database.png',
+  bright: 'images/scenes/bright.png',
 };
 
 /** 第二幕：Site-19 */

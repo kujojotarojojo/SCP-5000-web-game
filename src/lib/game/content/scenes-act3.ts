@@ -1,10 +1,10 @@
 import { Choice, GameSnapshot, Scene } from '../types';
 
 const BG = {
-  wasteland: '/images/scenes/wasteland.png',
-  briefcase: '/images/scenes/briefcase.png',
-  slender: '/images/scenes/slender.png',
-  safehouse: '/images/scenes/safehouse.png',
+  wasteland: 'images/scenes/wasteland.png',
+  briefcase: 'images/scenes/briefcase.png',
+  slender: 'images/scenes/slender.png',
+  safehouse: 'images/scenes/safehouse.png',
 };
 
 function journeyProgress(s: GameSnapshot): number {

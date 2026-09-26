@@ -280,3 +280,21 @@ Stage Summary:
 - https://github.com/kujojotarojojo/SCP-5000-web-game 推送完成：main=ab5fda7、tag v1.0.0、Release「SCP-5000 · 终焉之外 v1.0.0」（正文=release-notes，资产=网页 zip + GitHub 自动源码包）
 - paramiko git 传输层的两大大文件坑（非阻塞窗口满异常 + EOF 时序）已根治，后续任意大小推送拉取可靠
 - 用户提供 PAT 后可进一步增强：Release 编辑/多资产；当前方案零用户操作已完成全部发布要求
+
+---
+Task ID: 13
+Agent: Super Z (main agent)
+Task: 修复网页版 zip 解压后无法游玩的问题，发布 v1.0.1
+
+Work Log:
+- 复现排查：agent-browser 全新会话 + 独立端口三场景实测 → 根路径 OK；子路径 http://host:8080/解压文件夹/ 下 /_next/static/chunks/*.js 全部 404 → 页面空白无法游戏（首次测试被浏览器同源缓存污染显示假阳性，换 8081 端口+新会话后复现）
+- 根因：Next.js 静态导出默认绝对路径 /_next/...，页面在子路径下时资源请求落到服务器根 → 404。用户解压 zip 得到子文件夹后，极易在错误层级启动服务器（或直接双击 index.html）而踩坑
+- 修复（全资源相对化）：next.config.ts 静态导出时 assetPrefix:'./'；7 个文件 21 处 '/images/scenes/...' → 'images/...'（EndScreen/TitleScreen/scenes-*）；layout.tsx favicon 从沙箱 CDN 外链改为本地 logo.svg
+- 打包脚本 v1.0.1 升级：清理 RSC payload 冗余文件（__next*.txt/_not-found*）；新增《使用说明.txt》（三种启动方式）；三平台一键启动脚本（启动游戏.bat / .command / .sh）
+- 回归实测（全新会话，修复后）：①根路径 canvas 渲染 ✓ ②子路径 0 个 404 canvas 渲染 ✓ ③file:// 双击直开 ✓ ④按 Z×2 实际进入角色命名界面（VLM 确认画面正常）✓ ⑤控制台/页面零错误 ✓
+- 工作流升级：发布新 release 后自动删除非 latest 的旧 release（防止用户下到有 bug 的 v1.0.0 zip），tag 保留
+- tsc/eslint：src/ 零错误（tsc 报错均在沙箱 examples/skills 目录，与游戏无关）
+
+Stage Summary:
+- 网页版「解压即玩」彻底修复：双击 index.html / 一键脚本 / 任意层级静态服务器 / 在线托管四条路径全部可用
+- v1.0.1 发布：修复提交 + 新 zip 替换 + release-notes + 工作流旧版清理 → tag v1.0.1 推送触发自动发布

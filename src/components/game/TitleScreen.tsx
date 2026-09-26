@@ -28,7 +28,7 @@ export function TitleScreen() {
       {/* 背景图 */}
       <div
         className="absolute inset-0 scp-kenburns bg-cover bg-center"
-        style={{ backgroundImage: 'url(/images/scenes/title.png)' }}
+        style={{ backgroundImage: 'url(images/scenes/title.png)' }}
         role="img"
         aria-label="荒野中独行的一人"
       />

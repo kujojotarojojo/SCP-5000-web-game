@@ -1,9 +1,9 @@
 import { Scene } from '../types';
 
 const BG = {
-  site06: '/images/scenes/site06.png',
-  suit: '/images/scenes/suit.png',
-  wasteland: '/images/scenes/wasteland.png',
+  site06: 'images/scenes/site06.png',
+  suit: 'images/scenes/suit.png',
+  wasteland: 'images/scenes/wasteland.png',
 };
 
 /** 序章：特外站点的屠杀（2020年1月2日） */
