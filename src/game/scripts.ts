@@ -658,7 +658,7 @@ export const SCRIPTS: Record<string, Step[]> = {
     { t: 'say', who: '老人', text: '「来一局？」他抬起头。他的眼睛很浑浊，像蒙了一层灰的玻璃。「放心，不赌命。命我已经输过了。」' },
     { t: 'say', who: '威尔逊', text: 'SCP-1440。基金会曾经在难民营之间运送他——他到过的地方，都会归于虚无。（他只是想找个人打牌。而所有人都怕他。）' },
     { t: 'say', text: '风从废墟深处吹出来，带着很老很老的、不属于任何星球的气味。骨牌在膝盖上轻轻作响。' },
-    { t: 'battle', id: 'oldman1', enemies: ['scp1440'], opts: { music: 'interlude', noKill: true, surviveTurns: 3, introText: '无处老人（SCP-1440）邀请你打一局。风开始崩解。', resultFlag: 'e1440' } },
+    { t: 'battle', id: 'oldman1', enemies: ['scp1440'], opts: { music: 'cards', noKill: true, surviveTurns: 3, introText: '无处老人（SCP-1440）邀请你打一局。风开始崩解。', resultFlag: 'e1440' } },
     {
       t: 'if', cond: () => G.flags.e1440 === 'spare', then: [
         { t: 'say', text: '他收起骨牌，站起身。「谢谢你，」他说，「你是第一个不害怕输的人。」' },
@@ -752,7 +752,7 @@ export const SCRIPTS: Record<string, Step[]> = {
     { t: 'say', text: '栈桥忽然晃了一下。系船的缆绳绷得咯咯作响。远处的海面——鼓起来一块。' },
     { t: 'say', text: '不是鲸。不是潜艇。是一个有六层楼高的、覆盖着鳞片与旧伤疤的背。SCP-682。基金会亲手放走的那一个。' },
     { t: 'say', who: '护具系统', text: '【质量锚定协议（ANCHOR）被外部质量场强制启用。重力参数：本地化。跳跃功能：保留。】【建议：存活。它的注意力 span 约为——】' },
-    { t: 'battle', id: 'lizard1', enemies: ['scp682'], opts: { music: 'boss', noKill: true, surviveTurns: 5, introText: '不灭孽蜥（SCP-682）登上了栈桥。它低下头——一只巨大的、疲惫的眼睛看着你。', resultFlag: 'e682' } },
+    { t: 'battle', id: 'lizard1', enemies: ['scp682'], opts: { music: 'rampage', noKill: true, surviveTurns: 5, introText: '不灭孽蜥（SCP-682）登上了栈桥。它低下头——一只巨大的、疲惫的眼睛看着你。', resultFlag: 'e682' } },
     { t: 'doc', id: 'doc_682' },
     { t: 'say', text: '远处的海平线上，GOC 舰队开始了齐射。炮火在它背上炸开一朵一朵的橘红色的花。它连头都没回——只是对你失去了兴趣，转身游向了深海。' },
     { t: 'say', who: '威尔逊', text: '（它在插叙里撕开过一座站点。现在它就从我面前游过去，像绕开一块石头。）……我甚至不算一顿点心。' },
@@ -877,7 +877,7 @@ export const SCRIPTS: Record<string, Step[]> = {
     { t: 'say', who: '普纽玛之影', text: '收容它是不可能的。它的收容间，是你们每个人的头骨。基金会没有背叛人类。基金会是唯一……尽责的。' },
     { t: 'say', who: '普纽玛之影', text: '而你，技师。你带着那只箱子走了一整块大陆。你以为是你在走？是"账本之外"的一切，在推着你走。现在，最后一个问题——' },
     { t: 'say', who: '普纽玛之影', text: '你，恨我们吗？' },
-    { t: 'battle', id: 'final', enemies: ['shadow'], opts: { music: 'boss', noKill: true, surviveTurns: 5, introText: '无数只眼睛，全部睁开了。', resultFlag: 'final_result' } },
+    { t: 'battle', id: 'final', enemies: ['shadow'], opts: { music: 'finalboss', noKill: true, surviveTurns: 5, introText: '无数只眼睛，全部睁开了。', resultFlag: 'final_result' } },
     { t: 'say', who: '普纽玛之影', text: '……你不恨。你只是想明白。（无数只眼睛，一只接一只地闭上）去吧。坑在那里。箱子在你手里。答案……在你跳下去之后。' },
     { t: 'flag', k: 'final_done' },
   ],

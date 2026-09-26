@@ -220,7 +220,7 @@ export const MAPS_B: Record<string, MapDef> = {
   },
 
   s19_data: {
-    id: 's19_data', name: 'Site-19 · 数据库', music: 's19', indoor: true, dark: 0.25,
+    id: 's19_data', name: 'Site-19 · 数据库', music: 'datacore', indoor: true, dark: 0.25,
     legend: {
       '#': { tile: 'metalWall', solid: true },
       '.': { tile: 'grate' },
@@ -253,7 +253,7 @@ export const MAPS_B: Record<string, MapDef> = {
   },
 
   s19_maze: {
-    id: 's19_maze', name: 'Site-19 · 收容区 B · 雕像厅', music: 's19', indoor: true, dark: 0.5,
+    id: 's19_maze', name: 'Site-19 · 收容区 B · 雕像厅', music: 'statues', indoor: true, dark: 0.5,
     legend: {
       '#': { tile: 'metalWall', solid: true },
       '.': { tile: 'metalAlt' },
@@ -349,7 +349,7 @@ export const MAPS_B: Record<string, MapDef> = {
   },
 
   jrn_city: {
-    id: 'jrn_city', name: '死城 · 市中心', music: 'town', dark: 0.25,
+    id: 'jrn_city', name: '死城 · 市中心', music: 'deadcity', dark: 0.25,
     legend: {
       '#': { tile: 'cityWall', solid: true },
       'a': { tile: 'asphalt' },
@@ -387,7 +387,7 @@ export const MAPS_B: Record<string, MapDef> = {
   },
 
   jrn_coast: {
-    id: 'jrn_coast', name: '海岸电台', music: 'safehouse',
+    id: 'jrn_coast', name: '海岸电台', music: 'coast',
     legend: {
       '#': { tile: 'rock', solid: true },
       '.': { tile: 'dirt' },
@@ -434,7 +434,7 @@ export const MAPS_B: Record<string, MapDef> = {
   /* ================= 第三章·新：州际隧道（SCP-096） ================= */
 
   jrn_tunnel: {
-    id: 'jrn_tunnel', name: '州际隧道 · 40号', music: 'chase', indoor: true, dark: 0.45,
+    id: 'jrn_tunnel', name: '州际隧道 · 40号', music: 'tunnel', indoor: true, dark: 0.45,
     legend: {
       '#': { tile: 'rock', solid: true },
       'a': { tile: 'asphalt' },
@@ -492,7 +492,7 @@ export const MAPS_B: Record<string, MapDef> = {
   /* ================= 第三章·新：死城大卖场（SCP-610 / SCP-1048） ================= */
 
   jrn_market: {
-    id: 'jrn_market', name: '死城 · 山姆会员大卖场', music: 'town', indoor: true, dark: 0.3,
+    id: 'jrn_market', name: '死城 · 山姆会员大卖场', music: 'market', indoor: true, dark: 0.3,
     legend: {
       '#': { tile: 'cityWall', solid: true },
       'a': { tile: 'asphalt' },

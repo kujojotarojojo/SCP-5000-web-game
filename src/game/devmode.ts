@@ -9,7 +9,7 @@ import {
   readMeta, writeMeta, changeHp, addItem, sfxMenu, sfxDeny,
 } from './core';
 import { DOCS } from './story';
-import { sfx } from './audio';
+import { sfx, playMusic } from './audio';
 
 /* ---------------- 通行码（大小写不敏感） ---------------- */
 const DEV_CODES = ['055579', 'WHY579', 'SITE62C'];
@@ -250,7 +250,7 @@ export class DevChapterScene implements Scene {
   mi = 0;
   private jumped = false;
 
-  constructor(private ctrl: EngineCtrl) {}
+  constructor(private ctrl: EngineCtrl) { playMusic('datacore'); }
 
   update(dt: number) {
     this.t += dt;

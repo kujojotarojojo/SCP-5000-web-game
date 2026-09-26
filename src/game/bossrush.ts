@@ -9,7 +9,7 @@ import {
   clamp, saveCfg,
 } from './core';
 import { SPR, drawSprite } from './sprites';
-import { sfx, playMusic, stopMusic } from './audio';
+import { sfx, playMusic } from './audio';
 import { ENEMIES } from './enemies';
 import { BattleScene, BattleResult } from './battle';
 
@@ -80,7 +80,7 @@ export class BossRushScene implements Scene {
   private gSnapshot: string = '';
   private lock = false;
 
-  constructor(private ctrl: EngineCtrl, private from: 'title' | 'dev' = 'title') {}
+  constructor(private ctrl: EngineCtrl, private from: 'title' | 'dev' = 'title') { playMusic('bossrush'); }
 
   update(dt: number) {
     this.t += dt;
@@ -123,7 +123,11 @@ export class BossRushScene implements Scene {
     const bs = new BattleScene({
       enemies,
       opts: {
-        music: b.diff >= 4 || b.final ? 'boss' : 'battle',
+        music: b.final ? 'finalboss'
+          : b.id === 'scp682' ? 'rampage'
+            : b.id === 'scp1440' ? 'cards'
+              : (b.id === 'scp096' || b.id === 'slender') ? 'slender'
+                : b.diff >= 4 ? 'boss' : 'battle',
         canFlee: false,
         noKill: !!b.survive,
         surviveTurns: b.survive,
@@ -154,8 +158,8 @@ export class BossRushScene implements Scene {
     store[b.id] = rec;
     writeRush(store);
     saveCfg();
-    // 复位音乐（战斗曲停止）
-    stopMusic();
+    // 复位音乐（回到选人界面的挑战主题曲）
+    playMusic('bossrush');
     // 弹回本场景（战斗场景已由引擎按 onEnd 流程弹出/或仍在栈中——手动移除）
     const eng = this.ctrl as any;
     if (eng && eng.scenes) {

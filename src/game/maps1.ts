@@ -111,7 +111,7 @@ export const MAPS_A: Record<string, MapDef> = {
 
   /* 员工餐厅：平静的开端 → Zeta-19 屠杀 */
   s06_cafe: {
-    id: 's06_cafe', name: '特外站点-06 · 员工餐厅', music: 'safehouse', indoor: true, prologue: true,
+    id: 's06_cafe', name: '特外站点-06 · 员工餐厅', music: 'cafe', indoor: true, prologue: true,
     legend: {
       '#': { tile: 'labWall', solid: true },
       '.': { tile: 'cafeFloor' },

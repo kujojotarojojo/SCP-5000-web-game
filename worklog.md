@@ -316,3 +316,23 @@ Work Log:
 Stage Summary:
 - v1.0.2 发布：favicon 全面替换为 SCP 基金会标志（svg+ico 双格式），旧 Z 图标移除
 - 工作流自动清理旧 release 机制生效，仅保留最新版 release 供下载
+
+---
+Task ID: 15
+Agent: Super Z (main agent)
+Task: v1.0.2 配乐扩展：10 首场景原创配乐 + 场景接线 + 音频 QA + 发布（与 favicon 更换合并为 v1.0.2）
+
+Work Log:
+- 现状盘点：引擎已有 16 曲（title/site06/wild/town/safehouse/s19/battle/boss/slender/final/endA/endB/chase/interlude/rampage/gameover），但分配失衡——死城共用绿水镇曲、数据库/雕像厅与全 Site-19 共用、682 战斗未用专属 rampage 曲、BOSS RUSH 选人界面无音乐、最终 BOSS 用通用 boss 曲
+- 新增 10 首原创曲目（audio.ts v3，WebAudio 全合成，参考 Undertale 编曲思路原创谱写）：cafe（C大调日常+末小节Ab半音屠杀预示）、deadcity（A小调音乐盒gate0.35+心跳鼓2拍双跳+高音幽灵回声）、market（C小调150bpm失谐方波玩具圆舞曲3/4）、datacore（G小调16分音时钟琶音+数据blip+hum）、statues（58bpm D1次声drone+三全音44+超慢心跳，16拍16.5秒恐惧循环）、coast（F大调104bpm竖琴圆舞曲waltzBass+wind海浪）、tunnel（D小调126bpm四踩科技律动+开镲反拍）、bossrush（F小调138bpm切分riff电子摇滚，选人主题曲）、finalboss（A小调165bpm标题主题变奏：动机压缩→副歌→主题原速引用→高潮再现，64拍23秒 AB-C-A'B 结构，leitmotive 手法）、cards（E小调116bpm乖僻圆舞曲+B7属功能+半音sneak）
+- 新增作曲基建：waltz/oompah/pah/waltzBass/heartbeat 辅助函数 + Cmn/Fmn/Gmc/Abc/Dbc/Ebc/Amj/Dmj 和弦常量 + TUN 循环和弦表；audio.ts 增加 window.__scp5000_audio 调试钩子（playMusic/stopMusic/sys/ids）
+- 场景接线：maps1 餐厅→cafe；maps2 数据库→datacore、雕像厅→statues、死城市中心→deadcity、大卖场→market、海岸电台→coast、州际隧道→tunnel；scripts 1440牌局→cards、682战斗→rampage、最终战→finalboss；bossrush 选人构造器播 bossrush+finishBattle 复位改 playMusic('bossrush')+按 BOSS 分曲（final→finalboss/682→rampage/1440→cards/096+slender→slender/≥4星→boss/其余→battle）；devmode 章节跳转场景→datacore
+- 音频 QA（agent-browser + AnalyserNode 挂 sys.master）：13 曲（10新+3对照）逐曲采样 10×512 样本统计峰值/RMS——全部 PASS：peak 0.039-0.164 无削波、RMS 0.013-0.062 与存量曲目响度一致（statues 最安静为刻意设计）；踩坑：eval 不等待 Promise（超时挂起）改为同步快照采样；Promise 版采样器 const N 被 --N 赋值导致 100ms 定时器持续抛错（111KB 假错误日志），换全新会话验证游戏本体零错误
+- 功能实测：标题→BOSS RUSH 选人 music='bossrush' ✓；682 卡开战='rampage' ✓；影子最终战='finalboss' ✓；VLM 确认最终战画面（普纽玛之影立绘/收容协议文案/HP 28/28）正常；全程 0 页面错误
+- 构建 v1.0.2 zip（47 文件，2.5MB）：unzip 抽查 JS 确认 finalboss/deadcity/statues/bossrush 各 2 处引用（TRACKS 定义+调用点）；相对路径校验 0 绝对引用；api 路由恢复完好
+- tsc/eslint：src/game 零错误（src/lib/game/scenes-act1.ts 的 Choice 'consume' 类型错误为存量问题，git stash 验证与本次改动无关，next.config ignoreBuildErrors 下不影响构建运行）
+
+Stage Summary:
+- 配乐从 16 → 26 首，全部场景音乐差异化：19 张地图中 7 张换新曲、3 场战斗换专属曲、BOSS RUSH 选人+开发菜单从无声变专属曲
+- 最终战主题曲《终焉之外（变奏）》采用 Undertale 式主导动机手法：标题主题变奏再现
+- v1.0.2 发布内容 = favicon 更换 + 全场景配乐；重打 tag 推送，工作流自动发布并清理旧版
