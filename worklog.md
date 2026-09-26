@@ -237,3 +237,25 @@ Stage Summary:
 - 用户四项需求全部完成并实测通过：①房屋装饰丰富化（18 新家具精灵+57 点位+珠宝店等 9 图，VLM 确认渲染）②按钮/存档点贴图升级（存档点双帧全息终端+光柱数据粒、开关立体面板红/绿态、充电桩灯条）③全部 NPC 贴图重绘（10 个高细节版）④开发者模式（隐藏"· · ·"入口+作弊码 055579+图形界面：无敌/倍速×0.5-4/19图章节跳转/14目标直连战斗/补给/档案）⑤纯挑战模式（BOSS RUSH 选人界面：卡片网格+立绘+星级+清缴徽章+最速纪录+全清标题徽章）
 - 技术亮点：子步进倍速引擎（输入防重复消费+非开发者自动复位保护）、G 快照隔离的挑战战斗（不污染主线状态）、声明式室内装饰表（零触碰构建函数+字符防撞+BFS 路线校验）
 - 交付物：预览面板可玩的完整游戏（159 精灵/19 地图/57 装饰点位/开发者模式/BOSS RUSH 14 目标）
+
+---
+Task ID: 11
+Agent: 主 Agent
+Task: 推送 GitHub 前的修复批次：主页操作指南滚轮滚动、主页布局现代化、前端优化、角色动作流畅度、全角色斜视眼修复；随后打 tag 推送并发布 Release（源码+网页版下载）
+
+Work Log:
+- core.ts：InputSys 新增 wheel 监听（capture, passive:false，画布区域 preventDefault）+ takeWheel() 累积取用 + endFrame 清零
+- engine.ts：HelpScene 全面改造——内容 558px 超出 480 视口改为滚轮/↑↓键平滑滚动（指数趋近帧率无关）、裁剪视口 60..452、右侧金色滚动条指示、底部渐变提示条（"滚轮/↓查看更多"闪烁 + "已到底部"）、新增滚轮按键说明行
+- sprites.ts：斜视眼修复 7 处——WILSON_DOWN_0/1 面罩（左3右1不对称→双眼2px对称）、WILSONCIV_DOWN_0/1（kkk偏左黑带→对称双眼）、MTF_DOWN_0/1（kkk偏左→对称双点）、NPC_GALE/NPC_COOK（眼贴边距4格→标准2+2+2+2+2布局）；battle_art.ts：SIGMA_B2 面罩发光带居中
+- overworld.ts：动作流畅度——步频 7.7Hz 与 0.26s 迈步精确同步、行走弹跳改用 animT 相位（每步一弹）、相机 lerp 改 1-exp(-11dt) 帧率无关、MTF 巡逻/追逐步频 3.2/6.4Hz 区分
+- page.tsx：主页 v3 全面重构——收容监视器美学（徽标顶栏+LIVE指示+四角琥珀角标+键帽速查条+网格氛围光背景）、h-[100dvh] flex 布局 + areaRef 实测容器自适应缩放（彻底修复底部内容被吞/触屏按键遮挡）
+- globals.css：追加 home-rise 入场动画/home-grid 网格/home-rec 指示灯/home-kbd 键帽/home-corner 角标/home-vk 按压反馈（均含 prefers-reduced-motion 降级）
+- 踩坑：bash 追加 globals.css 后 dev server CSS chunk 缓存未失效（页面引用旧 hash），touch+reload 无效，kill dev server 删缓存重启后恢复
+- 验证：agent-browser 键盘导航进 HelpScene → 滚轮滚至 166/166 maxScroll ✓；VLM 审查主页布局/帮助页底部文字/滚动条 ✓；导出 SPR 贴图拼图 VLM 审查 6 角色眼睛全部对称 ✓；pixel 扫描定位四角标堆叠 bug（CSS 未加载）并修复 ✓
+- 构建：next.config 支持 STATIC_EXPORT=1 切换 export 模式；临时移开 api 路由构建静态版 → download/scp5000-web-v1.0.0.zip（2.5MB/57 文件）；本地 http.server 冒烟测试静态版可玩 ✓
+- 提交 5 个 commit：斜视眼/流畅度/滚轮修复、主页 v3、README+构建配置、build 脚本兼容
+- SSH 推送环境就绪：ed25519 密钥已生成、paramiko 版 git-ssh 包装器已配置（core.sshCommand）、历史已重写为中文语义化提交
+
+Stage Summary:
+- 全部 5 项修复完成并通过视觉验收；Release 资产 scp5000-web-v1.0.0.zip 已就绪并验证
+- 待用户提供仓库地址后：add remote → push main → tag v1.0.0 → push tag → Release（源码 zip 由 GitHub 自动附带，网页版 zip 需 PAT 或用户手动上传）
