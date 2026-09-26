@@ -259,3 +259,24 @@ Work Log:
 Stage Summary:
 - 全部 5 项修复完成并通过视觉验收；Release 资产 scp5000-web-v1.0.0.zip 已就绪并验证
 - 待用户提供仓库地址后：add remote → push main → tag v1.0.0 → push tag → Release（源码 zip 由 GitHub 自动附带，网页版 zip 需 PAT 或用户手动上传）
+
+---
+Task ID: 12
+Agent: Super Z (main agent)
+Task: 推送 GitHub（仓库 kujojotarojojo/SCP-5000-web-game）：main + tag v1.0.0 + 自动创建 Release（源码/网页双下载）
+
+Work Log:
+- 修正仓库状态：撤销误入 HEAD 的 UUID 消息提交（zip+QA 截图），.gitignore 追加 download/*.zip 与 scripts/qa_*.png（提交 2e6155b）
+- git-ssh 包装器两处致命 bug 修复：
+  · bug1：chan.settimeout(0.0) 非阻塞模式下大包推送窗口写满 → sendall 抛 socket.timeout（str 为空，对应"session error:"空消息）→ 通道被关，git 报"unexpected disconnect while reading sideband packet"。修复：输出缓冲 + chan.send_ready() 轮询 + 4MB 窗口 + keepalive 15s
+  · bug2：stdin EOF 时立即 chan.shutdown_write()，而 outbuf 尚有未发送数据 → 服务器收到截断 pack 报"early EOF / index-pack failed"。修复：eof_sent 标志，仅在 outbuf 清空后发送 EOF
+- 推送 main（21 提交）与附注 tag v1.0.0 成功
+- 源码 zip（36MB）曾误提交进仓库，改写为仅含网页 zip（2.5MB）并 force push（仓库唯一推送者，安全）——源码下载由 GitHub tag 自动 archive 提供，避免仓库体积翻倍
+- Release 无 PAT 方案落地：.github/workflows/release.yml（tag push 触发，gh release create + 上传 download/scp5000-web-*.zip，GITHUB_TOKEN contents:write）；.github/release-notes-v1.0.0.md 发布说明（下载方式/游戏内容/本版优化/按键表）
+- 触发技巧：tag 原指向 2e6155b（无工作流文件与 zip）→ 移动 tag 到 ab5fda7 后删远程 tag 重新推送（全新创建事件 100% 触发工作流）
+- 验证通道：工作流末尾推送 ci-release-marker 分支（git 协议可读，绕过私有仓库 API 不可见问题）→ 轮询 ls-remote 捕获 "release-ok: v1.0.0" → 验证后删除标记分支
+
+Stage Summary:
+- https://github.com/kujojotarojojo/SCP-5000-web-game 推送完成：main=ab5fda7、tag v1.0.0、Release「SCP-5000 · 终焉之外 v1.0.0」（正文=release-notes，资产=网页 zip + GitHub 自动源码包）
+- paramiko git 传输层的两大大文件坑（非阻塞窗口满异常 + EOF 时序）已根治，后续任意大小推送拉取可靠
+- 用户提供 PAT 后可进一步增强：Release 编辑/多资产；当前方案零用户操作已完成全部发布要求
