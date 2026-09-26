@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create GitHub Release & upload web build asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "$TAG" = "main" ] || [ -z "$TAG" ]; then
+            TAG="$(git describe --tags --abbrev=0)"
+          fi
+          echo "Releasing $TAG"
+          ASSET="$(ls download/scp5000-web-*.zip 2>/dev/null | head -n1)"
+          if [ -z "$ASSET" ]; then echo "::error::no web asset zip found under download/"; exit 1; fi
+          echo "Asset: $ASSET"
+          NOTES="$(ls .github/release-notes-*.md 2>/dev/null | sort | tail -n1)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists, uploading/refreshing asset..."
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            if [ -n "$NOTES" ]; then
+              gh release create "$TAG" "$ASSET" --title "SCP-5000 · 终焉之外 $TAG" --notes-file "$NOTES" --latest
+            else
+              gh release create "$TAG" "$ASSET" --title "SCP-5000 · 终焉之外 $TAG" --notes "详见 README" --latest
+            fi
+          fi
+
+      - name: Push git marker branch for SSH-side verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}"
+          rm -rf marker && mkdir marker && cd marker
+          git init -q
+          git config user.name "release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          echo "release ${GITHUB_REF_NAME} created ok at $(date -u +%Y-%m-%dT%H:%M:%SZ)" > done.txt
+          git add done.txt
+          git commit -qm "release-ok: ${GITHUB_REF_NAME}"
+          git push -q "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci-release-marker
