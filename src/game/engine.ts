@@ -140,23 +140,79 @@ class TitleScene implements Scene {
   }
 }
 
-/* ---------------- 帮助 ---------------- */
+/* ---------------- 帮助（滚轮 / 方向键 平滑滚动） ---------------- */
 class HelpScene implements Scene {
   t = 0;
+  /** 当前滚动偏移（平滑趋近 target） */
+  private scroll = 0;
+  private scrollTarget = 0;
+  private contentH = 0;
+  private maxScroll = 0;
+  /** 键盘滚动键持续按住计时 */
+  private keyHold = 0;
+
   constructor(private eng: Engine) {}
+
   update(dt: number) {
     this.t += dt;
+    // 尺寸（首帧或内容变化时重算）
+    if (this.contentH <= 0) this.measure();
+    // 鼠标滚轮：像素级平滑滚动
+    const w = Input.takeWheel();
+    if (w !== 0) this.scrollTarget = clamp(this.scrollTarget + w * 0.55, 0, this.maxScroll);
+    // 方向键：按住持续滚动（首按 0.12s 加速起步）
+    let kv = 0;
+    if (Input.held.has('up')) kv -= 1;
+    if (Input.held.has('down')) kv += 1;
+    if (kv !== 0) {
+      this.keyHold += dt;
+      const spd = 170 + Math.min(this.keyHold, 0.5) * 260; // 170→300 px/s
+      this.scrollTarget = clamp(this.scrollTarget + kv * spd * dt, 0, this.maxScroll);
+    } else {
+      this.keyHold = 0;
+    }
+    // 平滑趋近（指数衰减，帧率无关）
+    const k = 1 - Math.exp(-14 * dt);
+    this.scroll += (this.scrollTarget - this.scroll) * k;
+    if (Math.abs(this.scrollTarget - this.scroll) < 0.4) this.scroll = this.scrollTarget;
+
     if (this.t > 0.3 && (Input.pressed('cancel') || Input.pressed('confirm'))) {
       sfx('cancel');
       this.eng.pop();
     }
   }
+
+  /** 计算内容总高度与最大滚动量 */
+  private measure() {
+    // 按键区 7 行 ×27px（自 y=68 起）+ 分隔线 16px + 说明区行 ×21px
+    const keysH = 7 * 27;
+    const notesH = HELP_NOTES.length * 21;
+    this.contentH = 68 + keysH + 16 + notesH + 12;
+    // 视口：标题下沿(60) → 底部提示条上沿(452)
+    this.maxScroll = Math.max(0, this.contentH - 392);
+  }
+
   draw(g: CanvasRenderingContext2D) {
+    if (this.contentH <= 0) this.measure();
     g.fillStyle = '#020304';
     g.fillRect(0, 0, W, H);
-    drawText(g, '操 作 说 明', W / 2 - 52, 26, PAL.suit, 20, true);
-    drawRule(g, W / 2 - 140, 54, 120, '#4a3b1c');
-    drawText(g, '按 X 返回', W / 2 - 36, H - 24, PAL.uiDim, 12);
+    drawText(g, '操 作 说 明', W / 2 - 52, 22, PAL.suit, 20, true);
+    drawRule(g, W / 2 - 140, 48, 120, '#4a3b1c');
+    // 底部提示条背景（半透明渐变，保证提示永远可读）
+    const fadeGrd = g.createLinearGradient(0, 436, 0, 464);
+    fadeGrd.addColorStop(0, 'rgba(2,3,4,0)');
+    fadeGrd.addColorStop(1, 'rgba(2,3,4,0.92)');
+    g.fillStyle = fadeGrd;
+    g.fillRect(0, 436, W, 44);
+
+    const s = Math.round(this.scroll);
+
+    // ---- 滚动内容（裁剪视口 60..452） ----
+    g.save();
+    g.beginPath();
+    g.rect(0, 60, W, 392);
+    g.clip();
+    g.translate(0, -s);
 
     // 按键胶囊
     const key = (x: number, y: number, label: string) => {
@@ -170,12 +226,13 @@ class HelpScene implements Scene {
       return w;
     };
     const rows: [string[], string][] = [
-      [['方向键', 'WASD'], '移动 · 战斗中移动灵魂'],
+      [['方向键', 'WASD'], '移动 · 战斗中移动灵魂 · 本页可滚动'],
       [['Z', '回车', '空格'], '互动 · 对话 · 确认 · 攻击条停顿'],
       [['X', 'Esc'], '取消 · 关闭'],
       [['C', 'Ctrl'], '菜单（状态 / 物品 / 档案 / 系统）'],
       [['按住 Shift'], '认知过滤（隐身潜行，耗能量）/ 战斗中：排斥冲刺'],
       [['F'], '全屏切换（画面更大更清楚）'],
+      [['鼠标滚轮'], '滚动本页说明（方向键 ↑↓ 也可以）'],
     ];
     let y = 68;
     for (const [keys, desc] of rows) {
@@ -185,30 +242,58 @@ class HelpScene implements Scene {
       y += 27;
     }
     drawRule(g, 46, y + 4, W - 92);
-    const notes: [string, string][] = [
-      ['战斗', '战斗·行动·物品·仁慈。用「行动」化解敌意，名字变黄后即可饶恕。'],
-      ['', '杀与不杀，都会被记住——饶恕会提升「意志」，生命上限随之增长。'],
-      ['意图', '选单阶段会预告敌人下一招与应对提示——看仔细再选。'],
-      ['灵魂协议', '敌人可能劫持你的认知核心（SOUL）——红自由/黄脉冲/蓝跳跃/'],
-      ['', '绿格挡/紫轨道/青静止。你无法自行切换，只能适应。'],
-      ['序章', '没有护具时：没有武器，没有过滤。被看见就是死。'],
-      ['难度', '开局可选简单/普通/困难；简单模式弹幕更疏、驯服更快。'],
-      ['剧情模式', '自动对话/选择/战斗（含自动躲避）。菜单·系统页可随时开关。'],
-      ['插叙', '有些故事不属于威尔逊。轮到别人讲故事时，你自会知道。'],
-      ['存档', '发光的终端（记录点）：全回复 + 存档 + 充满能量。'],
-      ['能量/精神', '认知过滤与冲刺消耗能量；精神过低会产生幻觉。'],
-      ['按键失灵？', '请把输入法切换为英文(EN)，或点击一次游戏画面，'],
-      ['', '或使用页面上的「虚拟按键」。'],
-    ];
     y += 16;
-    for (const [a, b] of notes) {
+    for (const [a, b] of HELP_NOTES) {
       if (a) drawText(g, a, 46, y, PAL.suit, 12, true);
       drawText(g, b, 130, y, PAL.ui, 12);
       y += 21;
     }
+    // 内容底部留白
+    y += 12;
+    g.restore();
+
+    // ---- 滚动条（右侧细条，仅在可滚动时显示） ----
+    if (this.maxScroll > 0) {
+      const trackY = 62, trackH = 388;
+      g.fillStyle = 'rgba(58,67,77,0.35)';
+      g.fillRect(W - 10, trackY, 3, trackH);
+      const thumbH = Math.max(36, trackH * (392 / this.contentH));
+      const thumbY = trackY + (trackH - thumbH) * (this.scroll / this.maxScroll);
+      g.fillStyle = 'rgba(216,164,58,0.65)';
+      g.fillRect(W - 10, Math.round(thumbY), 3, Math.round(thumbH));
+    }
+
+    // ---- 底部固定提示 ----
+    drawText(g, '按 X 返回', W / 2 - 36, H - 22, PAL.uiDim, 12);
+    // 未滚到底时：闪烁的「下滑」提示
+    if (this.scroll < this.maxScroll - 8 && this.maxScroll > 0) {
+      const blink = Math.floor(this.t * 2.2) % 2 === 0;
+      if (blink) {
+        drawText(g, '▼ 滚轮 / ↓ 查看更多', W / 2 - 84, H - 42, '#6b7580', 11);
+      }
+    } else if (this.maxScroll > 0 && this.scroll > 8) {
+      drawText(g, '● 已到底部 · 顶部反向滚动', W / 2 - 92, H - 42, '#3f4750', 10);
+    }
     drawCRT(g, this.t);
   }
 }
+
+/** 帮助页说明条目（标题, 内容） */
+const HELP_NOTES: [string, string][] = [
+  ['战斗', '战斗·行动·物品·仁慈。用「行动」化解敌意，名字变黄后即可饶恕。'],
+  ['', '杀与不杀，都会被记住——饶恕会提升「意志」，生命上限随之增长。'],
+  ['意图', '选单阶段会预告敌人下一招与应对提示——看仔细再选。'],
+  ['灵魂协议', '敌人可能劫持你的认知核心（SOUL）——红自由/黄脉冲/蓝跳跃/'],
+  ['', '绿格挡/紫轨道/青静止。你无法自行切换，只能适应。'],
+  ['序章', '没有护具时：没有武器，没有过滤。被看见就是死。'],
+  ['难度', '开局可选简单/普通/困难；简单模式弹幕更疏、驯服更快。'],
+  ['剧情模式', '自动对话/选择/战斗（含自动躲避）。菜单·系统页可随时开关。'],
+  ['插叙', '有些故事不属于威尔逊。轮到别人讲故事时，你自会知道。'],
+  ['存档', '发光的终端（记录点）：全回复 + 存档 + 充满能量。'],
+  ['能量/精神', '认知过滤与冲刺消耗能量；精神过低会产生幻觉。'],
+  ['按键失灵？', '请把输入法切换为英文(EN)，或点击一次游戏画面，'],
+  ['', '或使用页面上的「虚拟按键」。'],
+];
 
 /* ============================================================
  * 游戏结束

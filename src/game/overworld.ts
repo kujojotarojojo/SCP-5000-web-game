@@ -413,7 +413,8 @@ export class OverworldScene implements Scene {
       const ny = this.py + dy * spd * dt;
       if (this.canWalk(nx, this.py)) this.px = nx;
       if (this.canWalk(this.px, ny)) this.py = ny;
-      this.animT += dt * 7;
+      // 步频与迈步同步：步周期0.26s → 换帧率 2/0.26≈7.7，弹跳同相位
+      this.animT += dt * 7.7;
       this.stepT += dt;
       if (this.stepT > 0.26) {
         this.stepT = 0;
@@ -460,7 +461,7 @@ export class OverworldScene implements Scene {
     // 触发器
     this.checkTriggers();
 
-    this.updateCam(false);
+    this.updateCam(false, dt);
   }
 
   /* ================= 剧情模式：自动行走 ================= */
@@ -1413,15 +1414,17 @@ export class OverworldScene implements Scene {
 
   /* ================= 相机 ================= */
 
-  private updateCam(snap: boolean) {
+  private updateCam(snap: boolean, dt = 1 / 60) {
     const mw = this.map.rows[0].length * TILE;
     const mh = this.map.rows.length * TILE;
     const tx = clamp(this.px - W / 2, 0, Math.max(0, mw - W));
     const ty = clamp(this.py - H / 2 - 20, 0, Math.max(0, mh - H));
     if (snap) { this.camX = tx; this.camY = ty; }
     else {
-      this.camX = lerp(this.camX, tx, 0.18);
-      this.camY = lerp(this.camY, ty, 0.18);
+      // 帧率无关的指数趋近（60Hz 时≈0.167/帧，与旧手感一致）
+      const k = 1 - Math.exp(-11 * dt);
+      this.camX = lerp(this.camX, tx, k);
+      this.camY = lerp(this.camY, ty, k);
     }
   }
 
@@ -1802,7 +1805,9 @@ export class OverworldScene implements Scene {
       let key = e.def.sprite || 'mtf';
       if (e.type === 'mtf') {
         const base = key.includes('elite') ? 'elite' : 'mtf';
-        const frame = Math.floor(this.time * 5) % 2;
+        // 步频随状态：巡逻慢步 3.2Hz / 追逐疾步 6.4Hz
+        const hz = e.state === 'chase' ? 6.4 : 3.2;
+        const frame = Math.floor(this.time * hz) % 2;
         key = `${base}_${e.dir}_${frame}`;
       }
       if (e.type === 'flickerer') {
@@ -1839,9 +1844,9 @@ export class OverworldScene implements Scene {
     const prefix = G.flags.suited ? 'wilson' : 'wilsonciv';
     const pkey = `${prefix}_${this.dir}_${pframe}`;
     const alpha = this.filtering ? 0.45 : 1;
-    // 行走弹跳（与步频同相）+ 站立呼吸
+    // 行走弹跳（与换帧周期同相：每步弹一次）+ 站立呼吸
     const idleBob = this.moving
-      ? -Math.abs(Math.sin(this.time * 9.5)) * 1.5
+      ? -Math.abs(Math.sin(this.animT * Math.PI)) * 1.6
       : Math.sin(this.time * 2.2) * 0.8;
     draws.push({
       y: this.py,

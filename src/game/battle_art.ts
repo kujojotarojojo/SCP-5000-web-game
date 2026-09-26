@@ -228,7 +228,7 @@ export const SIGMA_B2 = [
   '........kqMMMMMMMqqqk.......',
   '........kqqqqMqqqqqqk.......',
   '........kvvvvvvvvvvvk.......',
-  '........kvERRRREEEEvk.......',
+  '........kvEERRRREEEvk.......',
   '........kvEEEEEEEEEvk.......',
   '....k...kvvvvvvvvvvvk...k...',
   '..kkqkk..kkkkEkEkkkk..kkqkk.',

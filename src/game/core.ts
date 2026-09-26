@@ -90,6 +90,14 @@ class InputSys {
   };
   private blur = () => { this.held.clear(); };
 
+  /* 鼠标滚轮（供帮助页/长列表滚动；仅在游戏区域上滚动时拦截默认行为） */
+  private wheelAcc = 0;
+  private onWheel = (e: WheelEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'CANVAS' || t.closest?.('[data-game-area]'))) e.preventDefault();
+    this.wheelAcc += e.deltaY;
+  };
+
   attach() {
     if (this.attached) return;
     this.attached = true;
@@ -99,6 +107,7 @@ class InputSys {
     window.addEventListener('blur', this.blur);
     document.addEventListener('keydown', this.kd, { capture: true });
     document.addEventListener('keyup', this.ku, { capture: true });
+    window.addEventListener('wheel', this.onWheel, { passive: false, capture: true });
   }
 
   destroy() {
@@ -109,7 +118,9 @@ class InputSys {
     window.removeEventListener('blur', this.blur);
     document.removeEventListener('keydown', this.kd, { capture: true } as any);
     document.removeEventListener('keyup', this.ku, { capture: true } as any);
+    window.removeEventListener('wheel', this.onWheel, { capture: true } as any);
     this.held.clear();
+    this.wheelAcc = 0;
   }
 
   /** 触屏虚拟按键 */
@@ -126,6 +137,12 @@ class InputSys {
 
   pressed(k: KeyName): boolean { return this.pressedQ.has(k); }
   released(k: KeyName): boolean { return this.releasedQ.has(k); }
+  /** 取走本帧累积的滚轮增量（deltaY 像素，向下为正） */
+  takeWheel(): number {
+    const v = this.wheelAcc;
+    this.wheelAcc = 0;
+    return v;
+  }
   /** 倍速子步进：后续子步屏蔽单帧按键（防一次 Z 被消费多次） */
   silencePressed() { this.pressedQ.clear(); }
   consumeAnyKey(): boolean {
@@ -133,7 +150,7 @@ class InputSys {
     return false;
   }
 
-  endFrame() { this.pressedQ.clear(); this.releasedQ.clear(); }
+  endFrame() { this.pressedQ.clear(); this.releasedQ.clear(); this.wheelAcc = 0; }
 }
 
 export const Input = new InputSys();
