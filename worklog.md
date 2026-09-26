@@ -298,3 +298,21 @@ Work Log:
 Stage Summary:
 - 网页版「解压即玩」彻底修复：双击 index.html / 一键脚本 / 任意层级静态服务器 / 在线托管四条路径全部可用
 - v1.0.1 发布：修复提交 + 新 zip 替换 + release-notes + 工作流旧版清理 → tag v1.0.1 推送触发自动发布
+
+---
+Task ID: 14
+Agent: Super Z (main agent)
+Task: 浏览器标签栏 favicon 更换为 SCP 基金会标志（替换沙箱默认 Z 图标），发布 v1.0.2
+
+Work Log:
+- 定位：favicon = public/logo.svg（沙箱残留黑底白 Z 图标），仅 layout.tsx 引用
+- 新图标：scripts/gen_scp_favicon.py 程序化生成标准 SCP 基金会徽记（外环 + 三枚 120° 向心箭头 + 中心圆点，暖白 #E8E6E1 on 深色 #0A0E13 圆角方块，几何参数：环 r23.5/w3.2、箭尾贴环 r21.8、尖端 r10.2 与中心点 r5.6 留隙）
+- 双格式：favicon.svg（矢量）+ favicon.ico（Pillow 由 256px 渲染图导出 16/32/48 三尺寸，兼容 Safari/旧浏览器）；layout.tsx icons 数组声明 type 与 sizes
+- VLM 审查 256px 设计稿：确认为标准 SCP 标志、清晰居中对称、对比度适合小尺寸
+- 构建实测（v1.0.2 zip，47 文件）：<link> 相对引用、svg/ico 均 200、0 404、canvas 正常渲染、无页面错误
+- 修正打包脚本版本参数化（VER 默认 v1.0.2）；发现 heredoc 引号导致 ${VER} 不展开，已修正重打包
+- 仓库卫生：删除 public/logo.svg；规范一批被意外加执行位的文件（644 还原）并还原被覆写的 e2e QA 截图
+
+Stage Summary:
+- v1.0.2 发布：favicon 全面替换为 SCP 基金会标志（svg+ico 双格式），旧 Z 图标移除
+- 工作流自动清理旧 release 机制生效，仅保留最新版 release 供下载

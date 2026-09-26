@@ -4,7 +4,7 @@
 set -e
 cd /home/z/my-project
 
-VER="v1.0.1"
+VER="${VER:-v1.0.2}"
 ZIP="download/scp5000-web-${VER}.zip"
 
 echo "[1/5] 暂时移开 API 路由（与静态导出不兼容）..."
@@ -26,7 +26,7 @@ rm -f out/__next*.txt out/index.txt out/_not-found.txt out/_not-found.html
 rm -rf out/_not-found
 
 cat > out/使用说明.txt << 'TXT'
-SCP-5000 · 终焉之外 —— 网页版 v1.0.1 使用说明
+SCP-5000 · 终焉之外 —— 网页版 ${VER} 使用说明
 ================================================
 
 【方式一：直接双击（最简单）】
