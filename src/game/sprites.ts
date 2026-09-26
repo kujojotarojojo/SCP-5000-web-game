@@ -1,8 +1,14 @@
 /* ============================================================
  * SCP-5000：绝对排斥 —— 像素美术库（全面重制版）
  * 全部精灵以字符画定义，运行时烘焙为离屏 Canvas（无外部素材）
- * 角色网格 16×20 · 战斗立绘放大 3 倍 · 大型单位 32 宽
+ * 角色网格 16×20 · 战斗立绘 v2 见 battle_art.ts · 大型单位 32 宽
  * ============================================================ */
+
+import {
+  B682_A, B682_B, B096_A, B096_R, MTF_B2, ELITE_B2, SIGMA_B2,
+  FLICKERER_B2, BLOB_B2, ECHO_B2, SLENDER_B2, SHADOW_B2,
+  BEAR_B2, FLESH_B2, EGGMAN_B2, OLDMAN_B2,
+} from './battle_art';
 
 const COLORS: Record<string, string> = {
   k: '#10131a',   // 轮廓黑
@@ -47,6 +53,17 @@ const COLORS: Record<string, string> = {
   F: '#e08a3c',   // 火焰橙
   M: '#3a4a5a',   // 藏青衣
   P: '#7a5aa0',   // 紫衫
+  /* ---- 战斗立绘 v2 扩展色 ---- */
+  A: '#7d1f2e',   // 口腔深红（682/096/610）
+  B: '#e8ddc0',   // 骨白（牙/爪/骨牌/3199卵）
+  D: '#384a30',   // 682 鳞甲暗纹
+  H: '#d4707e',   // 桃红肉（610/096耳）
+  I: '#232a33',   // 枪械钢灰
+  K: '#5a6470',   // 枪械亮灰
+  L: '#f7f3e2',   // 骨亮白
+  Q: '#4d1030',   // 腐肉暗紫/咽喉深处
+  U: '#ffb56b',   // 枪口焰亮橙
+  V: '#556b46',   // 背棘绿
 };
 
 export function makeSprite(rows: string[], scale = 2, remap?: Record<string, string>): HTMLCanvasElement {
@@ -793,221 +810,8 @@ const NPC_COMMANDER = [
 ];
 
 /* ============================================================
- * 战斗立绘（绘制时放大 3 倍）
+ * 战斗立绘 v2 —— 由 battle_art.ts 导入（参考 SCP Wiki 经典形象）
  * ============================================================ */
-
-/* 闪烁者立绘：MTF 石像 · 双臂刀锋（原著形象） */
-const FLICKERER_B = [
-  '.........kkkkkk.........',
-  '......kkksssssskkk......',
-  '.....kssssssssssssk.....',
-  '....kssssssssssssssk....',
-  '....ksSSksssssskSSsk....',
-  '....ksSksssssssskSsk....',
-  '....ksSSksssssskSSsk....',
-  '....kssssssssssssssk....',
-  '....kssssSkkkkSssssk....',
-  '.....kssssssssssssk.....',
-  '....kssssssssssssssk....',
-  '...kssksssssssssskssk...',
-  '..ksskksssssssssskkssk..',
-  '..kskkfssssssssssfkkSk..',
-  '.ksskfssssssssssssfkssk.',
-  '.kskfssssssssssssssksk..',
-  '.kkfsssssssssssssssfkk..',
-  '..kssssssssssssssssk....',
-  '...kssssssssssssssk.....',
-  '....kssssssssssssk......',
-  '.....ksskksssskksk......',
-  '.....ksk...ksk..ksk.....',
-  '.....ksk...ksk..ksk.....',
-  '....kssk..kssk.kssk.....',
-  '....kkkk..kkkk..kkkk....',
-];
-
-/* MTF 立绘 */
-const MTF_B = [
-  '.......kkkkk.......',
-  '.....kkgggggkk.....',
-  '....kgggggggGGk....',
-  '...kgggggggggGGk...',
-  '...kgeeeeeeeeGgk...',
-  '...kgeekkkkeeGgk...',
-  '...kgeeeeeeeeGgk...',
-  '...kgggggggggGgk...',
-  '....kgggggggGgk....',
-  '..kkggggggggggGkk..',
-  '.kGGgggggggggggGGk.',
-  'kGGgggggkkggggggGGk',
-  'kGggggkGGkGGkggggGk',
-  'kGgggggkkggggggggGk',
-  'kGgggggggggggggggGk',
-  '.kgggggggggggggGk..',
-  '..kgggggggggggGk...',
-  '...kggggkkgggGk....',
-  '....kgggkkggGk.....',
-  '....kgggkkggGk.....',
-  '....kgggkkggGk.....',
-  '....kgggkkggGk.....',
-  '...kggggkkggggk....',
-  '...kkkkk..kkkkk....',
-];
-
-/* 异常实体立绘 */
-const BLOB_B = [
-  '......kkkkkkkk......',
-  '....kkTTTTTTTTkk....',
-  '...kTTTTTTTTTTTTk...',
-  '..kTTTTTTTTTTTTTTk..',
-  '.kTTTkkTTTTkkTTTTTk.',
-  '.kTTkwwkTTkwwkTTTTk.',
-  'kTTTkwwkTTkwwkTTTTTk',
-  'kTTTTkkTTTTkkTTTTTTk',
-  'kTTTTTTTTTTTTTTTTTTk',
-  'kTTTTTTTkkTTTTTTTTTk',
-  'kTTTTTTkkkkTTTTTTTTk',
-  '.kTTTTTTkkTTTTTTTTk.',
-  '.kTTTTTTTTTTTTTTTTk.',
-  '..kTTTTTTTTTTTTTTk..',
-  '...kkTTTTTTTTTTkk...',
-  '.....kkkkkkkkkk.....',
-];
-
-/* 心智回响立绘 */
-const ECHO_B = [
-  '......kkkk......',
-  '....kkwwwwkk....',
-  '...kwwwwwwwwk...',
-  '...kwkkwwkkwk...',
-  '...kwkkwwkkwk...',
-  '...kwwwwwwwwk...',
-  '...kwwwkkwwwk...',
-  '....kwwwwwwk....',
-  '...kwwwwwwwwk...',
-  '..kwwwwwwwwwwk..',
-  '..kwwwwwwwwwwk..',
-  '..kwwwwwwwwwwk..',
-  '...kwwwwwwwwk...',
-  '....kwwwwwwk....',
-  '.....kwwwwk.....',
-  '......kwwk......',
-  '.......kk.......',
-  '................',
-  '................',
-];
-
-/* Zeta-19 队长立绘（黑红重甲） */
-const SIGMA_B = [
-  '.......kkkkk.......',
-  '.....kkrrrrrkk.....',
-  '....krrrrrrrrrk....',
-  '...krrrrrrrrrrrk...',
-  '...krEEEEEEEEEErk..',
-  '...krEEkkkkEEErk...',
-  '...krEEEEEEEEErk...',
-  '...krrrrrrrrrrrk...',
-  '....krrrrrrrrrk....',
-  '..kkrrrrrrrrrrrkk..',
-  '.kEEkrrrrrrrrrkEEk.',
-  'kEEEkrrrkkkrrrkEEEk',
-  'kEEkrrrkEkkEkrkEEEk',
-  'kEEkrrrrkkkrrrrkEEk',
-  'kEEkrrrrrrrrrrrkEEk',
-  '.kkkrrrrrrrrrrrkkk.',
-  '..krrrrrrrrrrrrrk..',
-  '...krrrrkkgrrrrk...',
-  '....krrrkkgrrrk....',
-  '....krrrkkgrrrk....',
-  '....krrrkkgrrrk....',
-  '...krrrrkkgrrrrk...',
-  '...kkkkk..kkkkk....',
-];
-
-/* 被拉伸的人立绘（原著：空间拉伸 · 直角下巴 · 黑翼间隙） */
-const SLENDER_B = [
-  '......kwwwwwwk......',
-  '.....kwwwwwwwwk.....',
-  '....kwwwwwwwwwwk....',
-  '....kwwwwwwwwwwk....',
-  '....kwwwwwwwwwwk....',
-  '....kwwwwwwwwwwk....',
-  '.....kwwwwwwwwk.....',
-  '......kkkkkkkk......',
-  '......kkqqqqkk......',
-  '.....kqqqqqqqqk.....',
-  '....kqqqqqqqqqqk....',
-  '...kqqqqqqqqqqqqk...',
-  '..kqqkqqqqqqqqkqqk..',
-  '..kqqkqqqqqqqqkqqk..',
-  '..kqqkqqqqqqqqkqqk..',
-  '..kqqkqqqqqqqqkqqk..',
-  '..kqqkqqqqqqqqkqqk..',
-  '..kqwkqqqqqqqqkwqk..',
-  '..kqwkqqqqqqqqkwqk..',
-  '...kkkqqqqqqqqkkk...',
-  '....kqqqqqqqqqqk....',
-  '....kqqqqqqqqqqk....',
-  '....kqqqqqqqqqqk....',
-  '....kqqqqqqqqqqk....',
-  '....kqqqqqqqqqqk....',
-  '....kqqqqkkqqqqk....',
-  '....kqqqqkkqqqqk....',
-  '....kqqqqkkqqqqk....',
-  '....kqqqqkkqqqqk....',
-  '....kqqqqkkqqqqk....',
-  '...kqqqqqkqqqqqk....',
-  '...kkkkkk..kkkkkk...',
-];
-
-/* 普纽玛之影立绘 */
-const SHADOW_B = [
-  '..........kkkkkkkkkk..........',
-  '.......kkqqqqqqqqqqqqkk.......',
-  '.....kkqqqqqqqqqqqqqqqqkk.....',
-  '....kqqqqqqqqqqqqqqqqqqqqk....',
-  '...kqqqqqqqqqqqqqqqqqqqqqqk...',
-  '..kqqqqkccqqqqqqqqqqcckqqqqk..',
-  '..kqqqqkccqqqqqqqqqqcckqqqqk..',
-  '.kqqqqqqkqqqqqqqqqqqqkqqqqqqk.',
-  '.kqqqqqqqqqqqqqqqqqqqqqqqqqqk.',
-  'kqqqqqkccqqqqqqqqqqkccqqqqqqqk',
-  'kqqqqqqkqqqqqqqqqqqqqqkqqqqqqk',
-  'kqqqqqqqqqqqcckkccqqqqqqqqqqqk',
-  'kqqqqqqqqqqqcckkccqqqqqqqqqqqk',
-  'kqqqqqqqqqqqqqqqqqqqqqqqqqqqqk',
-  'kqqqqqqqqqkqqqqqqqqkqqqqqqqqqk',
-  'kqqqqqqqqqqkqqqqkqqqqqqqqqqqqk',
-  '.kqqqqqqqqqqkqqkqqqqqqqqqqqqk.',
-  '.kqqqqqqqqqqqkqqkqqqqqqqqqqqk.',
-  '..kqqqqqqqqqqqkkqqqqqqqqqqqk..',
-  '...kqqqqqqqqqqqqqqqqqqqqqqk...',
-  '....kqqqqqqqqqqqqqqqqqqqqk....',
-  '.....kkqqqqqqqqqqqqqqqqkk.....',
-  '.......kkqqqqqqqqqqqqkk.......',
-  '..........kkkkkkkkkk..........',
-];
-
-/* SCP-682 战斗级立绘（插叙标题用） */
-const B682 = [
-  '..........................kkkk..',
-  '....................kkkkkzzzzzk.',
-  '...............kkkkzzzzzzzzzzzzk',
-  '...........kkkzzzzzzzzzzzZzzzzzk',
-  '........kkzzzzzzzCCCCzzzzzzzzzzk',
-  '.....kkzzzzzzzCCCCCCCCzzEEzzzzzk',
-  '...kkzzzzzzzCCCCCCCCCCzzEEzzzzzk',
-  '..kzzzzzzzzCCCCCCCCCCCzzzzzzzzzk',
-  '..kzzzzzzzzCCCCCCCCCCzzzzzzzzzk.',
-  '...kzzzzzzzCCCCCCCCzzzzzzzzzzk..',
-  '....kzzzzzzzCCCCCCzzzzzzzzzzk...',
-  '.....kzzzzzzzzCCzzzzzzzzzzzk....',
-  '......kzzzzzzzzzzzzzzzzzzk......',
-  '.....kzzzzkkzzzzkkzzzzzkk.......',
-  '....kzzzk..kzzk..kzzzkk.........',
-  '....kzzk...kzk....kzzkk.........',
-  '...kzzzk..kzzk...kzzzkk.........',
-  '...kkkk....kkk....kkkkk.........',
-];
 
 const HEART = [
   '.rr.rr.',
@@ -1026,143 +830,6 @@ const HEART_DASH = [
   '.xxxxx.',
   '..xxx..',
   '...x...',
-];
-
-/* ---------------- 基金会释放收容物 · 战斗立绘 ---------------- */
-
-/* SCP-096 羞怯者：苍白瘦长，双手捂脸，长臂缠身 */
-const B096 = [
-  '........kkkkkkkk........',
-  '......kkwwwwwwwwkk......',
-  '.....kwwwwwwwwwwwwk.....',
-  '....kwwwwwwwwwwwwwwk....',
-  '....kwwwwwwwwwwwwwwk....',
-  '...kwwwwwwwwwwwwwwwwk...',
-  '...kwwkwwwwwwwwwwkwwk...',
-  '..kwwwkwwwwwwwwwwkwwwk..',
-  '..kwwwwkwwwwwwwwkwwwwk..',
-  '..kwkwwwkwwwwwwkwwwkwk..',
-  '..kwkkwwwkwwwwkwwwkkwk..',
-  '..kwwkkwwwwkkwwwwkkwwk..',
-  '..kwwwkwwwwwwwwwwkwwwk..',
-  '..kwwwwkwwwwwwwwkwwwwk..',
-  '...kwwwwwwwwwwwwwwwwk...',
-  '...kWwwwwwwwwwwwwwwWk...',
-  '....kwwwwwwwwwwwwwwk....',
-  '....kWwwwkwwwwkwwwWk....',
-  '.....kwwk.kwwk.kwwk.....',
-  '.....kwwk.kwwk.kwwk.....',
-  '....kwwwk.kwwk.kwwwk....',
-  '....kwWWk.kwwk.kWWwk....',
-  '.....kkk..kwwk..kkk.....',
-  '..........kwwk..........',
-  '.........kwwwwk.........',
-  '.........kkkkkk.........',
-];
-
-/* SCP-1048 造物熊：白色小熊，纽扣眼，腹部有缝线 */
-const BEAR = [
-  '..kk........kk.......',
-  '.kwwk......kwwk......',
-  '.kwwkkkkkkkkwwk......',
-  '.kwwwwwwwwwwwwk......',
-  'kwwwwwwwwwwwwwwk.....',
-  'kwkkwwwwwwwwkkwwk....',
-  'kwwwwkkkkkkwwwwwk....',
-  'kwwwwkhhhhkwwwwwk....',
-  '.kwwwwkkkkwwwwwk.....',
-  '.kwwwwwwwwwwwwwk.....',
-  'kwwwwwwwwwwwwwwwk....',
-  'kwwkwwwwwwwwwkwwk....',
-  'kwwkkwwwwwwwkkwwk....',
-  'kwwwkwwwwwwwkwwwk....',
-  '.kwwwwEEEEEwwwwk.....',
-  '.kwwwwEwwwEwwwwk.....',
-  '.kwwwwEEEEEwwwwk.....',
-  '..kwwwwwwwwwwwk......',
-  '..kwwkwwwkwwwwk......',
-  '..kwwk...kwwwwk......',
-  '..kkkk...kkkkkk......',
-];
-
-/* SCP-610 感染体：蠕动的肉块，肉褶中有嘴与眼 */
-const FLESH = [
-  '......kkkk..kkkk......',
-  '....kkrrrrkkrrrrkk....',
-  '..kkrrrrrrrrrrrrrrkk..',
-  '.krrrrrrrrrrrrrrrrrrk.',
-  'krrrrrkkkkkrrrrrrrrrrk',
-  'krrrrkwwwwwkrrrrrrrrrk',
-  'krrrrkwwwwwkrrrrrrrrrk',
-  'krrrrrkkkkkrrrkkkkrrrk',
-  'krrrrrrrrrrrrkwwwwkrrk',
-  'krkkkrrrrrrrrkwwwwkrrk',
-  'krkEkkrrrrrrrrkkkkkrrk',
-  'krkEkrrrrrrrrrrrrrrrrk',
-  'krkkkrrrrkkkrrrrrrrrrk',
-  '.krrrrrrkwwwkrrrrrrrk.',
-  '.krrrrrrkwwwkrrrrrrrk.',
-  '..krrrrrrkkkrrrrrrrk..',
-  '...kkrrrrrrrrrrrrkk...',
-  '.....kkkkrrrrkkkk.....',
-  '.........kkkk.........',
-];
-
-/* SCP-3199 非人：苍白细长人形，关节反向，头部如卵 */
-const EGGMAN = [
-  '.......kkkkkk.......',
-  '.....kkwwwwwwkk.....',
-  '....kwwwwwwwwwwk....',
-  '....kwkwwwwwwkwk....',
-  '....kwwwwwwwwwwk....',
-  '....kwkkwwwwkkwk....',
-  '....kwwwwwwwwwwk....',
-  '.....kwwkkkkwwk.....',
-  '......kwwwwwwk......',
-  '.......kwwwwk.......',
-  '.......kWwwWk.......',
-  '......kwwwwwwk......',
-  '.....kwwwwwwwwk.....',
-  '....kwwkwwwwkwwk....',
-  '...kwwwkwwwwkwwwk...',
-  '...kwwk.kwwk.kwwk...',
-  '...kwwk.kwwk.kwwk...',
-  '..kwwwk.kwwk.kwwwk..',
-  '..kwwk..kwwk..kwwk..',
-  '..kwwk..kwwk..kwwk..',
-  '.kwwwk..kwwk..kwwwk.',
-  '.kWwwk..kwwk..kwwWk.',
-  '.kwwwk.kwwwwk.kwwwk.',
-  '..kkk..kwwwwk..kkk..',
-  '.......kwwwwk.......',
-  '.......kkkkkk.......',
-];
-
-/* SCP-1440 无处老人：黑袍老者，膝上摊着骨牌 */
-const OLDMAN = [
-  '.......kkkkkk.......',
-  '......kqqqqqqk......',
-  '.....kqqqqqqqqk.....',
-  '.....kqwhhhhwwq.....',
-  '.....kqwwwwwwwq.....',
-  '.....kqwwkkkwwq.....',
-  '.....kqqwwwwwqq.....',
-  '.....kqqqwwwqqq.....',
-  '......kqqqqqqk......',
-  '....kkqqqqqqqqkk....',
-  '...kqqqqqqqqqqqqk...',
-  '..kqqqqqqqqqqqqqqk..',
-  '..kqqqqqqqqqqqqqqk..',
-  '..kqqqiiiiiiiiqqqk..',
-  '..kqqqiiwiiwiiqqqk..',
-  '..kqqqiiiiiiiiqqqk..',
-  '..kqqqqiiiiiiqqqqk..',
-  '...kqqqqqqqqqqqqk...',
-  '...kqqqqqqqqqqqqk...',
-  '...kqqqkqqqqkqqqk...',
-  '...kqqqkqqqqkqqqk...',
-  '..kqqqqkqqqqkqqqqk..',
-  '..kkkkk.kkkk.kkkkk..',
 ];
 
 /* ============================================================
@@ -2709,22 +2376,24 @@ export function initSprites() {
   add('npc_refugee', NPC_REFUGEE);
   add('npc_commander', NPC_COMMANDER);
 
-  // 战斗立绘
-  add('b_flickerer', FLICKERER_B, 3);
-  add('b_mtf', MTF_B, 3);
-  add('b_elite', MTF_B, 3, { e: 'E' });
-  add('b_blob', BLOB_B, 3);
-  add('b_echo', ECHO_B, 3);
-  add('b_sigma', SIGMA_B, 3);
-  add('b_slender', SLENDER_B, 3);
-  add('b_shadow', SHADOW_B, 3);
-  add('b_682', B682, 3);
+  // 战斗立绘 v2（battle_art.ts · 3x）
+  add('b_flickerer', FLICKERER_B2, 3);
+  add('b_mtf', MTF_B2, 3);
+  add('b_elite', ELITE_B2, 3);
+  add('b_blob', BLOB_B2, 3);
+  add('b_echo', ECHO_B2, 3);
+  add('b_sigma', SIGMA_B2, 3);
+  add('b_slender', SLENDER_B2, 3);
+  add('b_shadow', SHADOW_B2, 3);
+  add('b_682', B682_A, 3);
+  add('b_682b', B682_B, 3);       // 682 咆哮帧（死亡翻滚时换装）
   // 基金会释放的收容物
-  add('b_096', B096, 3);
-  add('b_bear', BEAR, 3);
-  add('b_flesh', FLESH, 3);
-  add('b_egg', EGGMAN, 3);
-  add('b_oldman', OLDMAN, 3);
+  add('b_096', B096_A, 3);
+  add('b_096r', B096_R, 3);       // 096 暴怒帧（捂脸尖叫时换装）
+  add('b_bear', BEAR_B2, 3);
+  add('b_flesh', FLESH_B2, 3);
+  add('b_egg', EGGMAN_B2, 3);
+  add('b_oldman', OLDMAN_B2, 3);
 
   // 灵魂
   add('heart', HEART, 2);

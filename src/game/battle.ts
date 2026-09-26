@@ -84,7 +84,7 @@ export class BattleScene implements Scene {
   nextMode: SoulMode = 'red';        // 意图预告的协议
   modeBannerT = 0;                   // 协议注入横幅计时
   modeFlashT = 0;                    // 换色闪烁
-  pulses: { x: number; y: number; t: number }[] = [];   // 黄·排斥脉冲
+  pulses: { x: number; y: number; t: number; dir?: number }[] = [];   // 黄·排斥脉冲
   pulseCd = 0;
   soulVy = 0;                        // 蓝·重力速度
   soulGrounded = true;               // 蓝·贴地
@@ -101,6 +101,10 @@ export class BattleScene implements Scene {
   nextPatternEnemy: BattleEnemy | null = null;
   lastPattern: Pattern | null = null;
   soulHist: { x: number; y: number }[] = [];   // 灵魂位置采样（针对性选招）
+  /* --- v2 出招演出 --- */
+  swapSprite: string | null = null;            // 招式换装精灵（096暴怒/682哗哮）
+  atkBanner: { name: string; color: string; t: number } | null = null;  // 招式名模幅
+  worldRot = 0;                                // 战场旋转角（渲染副本）
 
   constructor(public cfg: BattleConfig) {
     const opts = cfg.opts || {};
@@ -117,6 +121,7 @@ export class BattleScene implements Scene {
       box: this.box, soul: this.soul, t: 0, dt: 0, state: {},
       spawn: (b) => this.spawnBullet(b),
       staticFx: 0, flash: 0, rage: false,
+      rot: 0, rotTo: 0,
     };
     if (opts.music) playMusic(opts.music);
     else playMusic('battle');
@@ -138,6 +143,7 @@ export class BattleScene implements Scene {
     this.rings.update(dt);
     this.modeBannerT = Math.max(0, this.modeBannerT - dt);
     this.modeFlashT = Math.max(0, this.modeFlashT - dt);
+    if (this.atkBanner) { this.atkBanner.t -= dt; if (this.atkBanner.t <= 0) this.atkBanner = null; }
     for (const s of this.slash) s.t += dt;
     this.slash = this.slash.filter((s) => s.t < 0.42);
     if (this.lvBanner) { this.lvBanner.t -= dt; if (this.lvBanner.t <= 0) this.lvBanner = null; }
@@ -221,12 +227,14 @@ export class BattleScene implements Scene {
     const live = this.liveEnemies();
     if (live.length === 0) { this.nextPattern = null; this.nextPatternEnemy = null; return; }
     const e = live[Math.floor(rng() * live.length)];
-    const pats = e.def.patterns.filter((p) => p !== this.lastPattern);
-    const pool = pats.length ? pats : e.def.patterns;
+    const nextTurn = this.turn + 1;
+    const pats = e.def.patterns.filter((p) => p !== this.lastPattern && (!p.minTurn || nextTurn >= p.minTurn));
+    const pool = pats.length ? pats : e.def.patterns.filter((p) => !p.minTurn || nextTurn >= p.minTurn);
+    const pool2 = pool.length ? pool : e.def.patterns;
     const edge = this.playerEdgeBias();
     const enraged = !e.def.noKill && e.hp < e.maxhp * 0.45;
     let total = 0;
-    const weights = pool.map((p) => {
+    const weights = pool2.map((p) => {
       let w = p.weight ?? 1;
       if (p.phase2 && enraged) w *= 2.2;
       if (p.anti === 'edge' && edge > 0.6) w *= 1.6;
@@ -236,13 +244,13 @@ export class BattleScene implements Scene {
     });
     let roll = rng() * total;
     let idx = 0;
-    for (let i = 0; i < pool.length; i++) {
+    for (let i = 0; i < pool2.length; i++) {
       roll -= weights[i];
       if (roll <= 0) { idx = i; break; }
     }
-    this.nextPattern = pool[idx];
+    this.nextPattern = pool2[idx];
     this.nextPatternEnemy = e;
-    this.nextMode = (pool[idx].soul || 'red');
+    this.nextMode = (pool2[idx].soul || 'red');
   }
 
   private upMenu(dt: number) {
@@ -547,6 +555,11 @@ export class BattleScene implements Scene {
     this.bf.t = 0;
     this.bf.staticFx = 0;
     this.bf.rage = !e.def.noKill && e.hp < e.maxhp * 0.45;
+    // ★ v2 演出：换装 + 招式名横幅 + 前冲预告
+    this.swapSprite = p.swap || null;
+    const bannerColor = p.soul && p.soul !== 'red' ? SOUL_INFO[p.soul].color : (this.bf.rage ? '#ff2a3c' : '#e05252');
+    this.atkBanner = { name: p.name || '某种攻击', color: bannerColor, t: 1.35 };
+    if (p.swap) sfx('crit');
     // ★ 协议注入（敌人切换主角 SOUL 颜色）
     this.applySoulMode(p.soul || 'red');
     // 泡泡对白
@@ -573,7 +586,13 @@ export class BattleScene implements Scene {
     this.soulInv = 0.4;
     this.soulHist = [];
     this.pulses = [];
+    // v2：招式前置状态（可被 pattern.init 覆盖：移动箱/旋转）
+    this.box.tox = 0; this.box.toy = 0;
+    this.box.ox = this.box.ox || 0; this.box.oy = this.box.oy || 0;
+    this.bf.rotTo = 0;
     if (p.init) p.init(this.bf);
+    // 旋转/移动发生时给一次提示音
+    if (Math.abs(this.bf.rotTo) > 0.1 || Math.abs(this.box.tox || 0) > 1) sfx('warn');
   }
 
   private upEnemyTurn(dt: number) {
@@ -610,6 +629,10 @@ export class BattleScene implements Scene {
     if (this.bf.t >= this.pattern.dur) {
       this.bullets = [];
       this.pattern = null;
+      // v2：战场归位（旋转回正/弹幕箱回中）
+      this.bf.rotTo = 0;
+      this.box.tox = 0; this.box.toy = 0;
+      this.swapSprite = null;
       const st = this.cfg.opts?.surviveTurns;
       if (st && this.turn >= st) {
         this.result = 'survive';
@@ -688,6 +711,12 @@ export class BattleScene implements Scene {
         if (Input.held.has('up')) dy -= 1;
         if (Input.held.has('down')) dy += 1;
         if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
+        // v2：战场旋转时输入向量同步旋转（倒转后按键仍对应屏幕方向）
+        if (Math.abs(this.bf.rot) > 0.02) {
+          const c = Math.cos(-this.bf.rot), s = Math.sin(-this.bf.rot);
+          const nx = dx * c - dy * s, ny = dx * s + dy * c;
+          dx = nx; dy = ny;
+        }
         const spd = 150;
         this.soul.x += dx * spd * dt;
         this.soul.y += dy * spd * dt;
@@ -706,9 +735,9 @@ export class BattleScene implements Scene {
           sfxDeny();
         }
       }
-      // 黄·脉冲协议：Z 发射排斥脉冲
+      // 黄·脉冲协议：Z 发射排斥脉冲（倒转战场时向逻辑下方发射）
       if (this.soulMode === 'yellow' && Input.pressed('confirm') && this.pulseCd <= 0) {
-        this.firePulse(this.soul.x, this.soul.y);
+        this.firePulse(this.soul.x, this.soul.y, Math.cos(this.bf.rot) < 0 ? 1 : -1);
       }
     }
 
@@ -726,9 +755,9 @@ export class BattleScene implements Scene {
 
   /* ---------------- 黄·排斥脉冲 ---------------- */
 
-  private firePulse(x: number, y: number) {
+  private firePulse(x: number, y: number, dir = -1) {
     this.pulseCd = 0.24;
-    this.pulses.push({ x, y, t: 0 });
+    this.pulses.push({ x, y, t: 0, dir });
     sfx('slash');
     this.particles.spawn(x, y, 3, SOUL_INFO.yellow.color, 40, 2, 0.25);
   }
@@ -737,7 +766,7 @@ export class BattleScene implements Scene {
     for (let i = this.pulses.length - 1; i >= 0; i--) {
       const p = this.pulses[i];
       p.t += dt;
-      p.y -= 430 * dt;
+      p.y += (p.dir || -1) * -430 * dt;
       // 击毁可击毁弹幕
       for (let j = this.bullets.length - 1; j >= 0; j--) {
         const b = this.bullets[j];
@@ -773,7 +802,7 @@ export class BattleScene implements Scene {
           this.pulses.splice(i, 1);
         }
       }
-      if (this.pulses[i] && (p.y < this.box.y - 20 || p.t > 2)) this.pulses.splice(i, 1);
+      if (this.pulses[i] && (p.y < this.box.y - 20 || p.y > this.box.y + this.box.h + 20 || p.t > 2)) this.pulses.splice(i, 1);
     }
   }
 
@@ -928,13 +957,18 @@ export class BattleScene implements Scene {
       this.soul.x += (sdx / sdl) * sp * dt;
       this.soul.y += (sdy / sdl) * sp * dt;
     }
-    // 黄：自动发射脉冲
+    // 黄：自动发射脉冲（倒转战场时向逻辑下方发射）
     if (this.soulMode === 'yellow' && this.pulseCd <= 0) {
       let hasTarget = false;
+      let below = false;
       for (const b of this.bullets) {
-        if (b.shootable && b.x > this.box.x && b.x < this.box.x + this.box.w && b.y < this.soul.y) { hasTarget = true; break; }
+        if (b.shootable && b.x > this.box.x && b.x < this.box.x + this.box.w) {
+          if (b.y < this.soul.y) { hasTarget = true; break; }
+          below = true;
+        }
       }
-      if (hasTarget) this.firePulse(this.soul.x, this.soul.y);
+      if (below) hasTarget = true;
+      if (hasTarget) this.firePulse(this.soul.x, this.soul.y, Math.cos(this.bf.rot) < 0 ? 1 : -1);
     }
   }
 
@@ -956,8 +990,20 @@ export class BattleScene implements Scene {
   private updateBullets(dt: number) {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
+      // v2：招式可主动移除（孵化爆开等）
+      if (!b.active) { this.bullets.splice(i, 1); continue; }
       b.t += dt;
       if (b.update) b.update(b, this.bf, dt);
+      // v2：新弹型自旋统一处理（锯轮/十字/骨刺）
+      if (b.spin && b.angle !== undefined && (b.type === 'saw' || b.type === 'cross' || b.type === 'bone')) {
+        b.angle += b.spin * dt;
+      }
+      // v2：拖尾采样
+      if (!b.warn || b.t >= b.warn) {
+        if (!b.trail) b.trail = [];
+        b.trail.unshift({ x: b.x, y: b.y });
+        if (b.trail.length > 7) b.trail.length = 7;
+      }
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       // 弹跳
@@ -1032,13 +1078,22 @@ export class BattleScene implements Scene {
 
   private hitSoul(b: Bullet): boolean {
     const sr = 6;
-    if (b.type === 'beam') {
+    if (b.type === 'beam' || b.type === 'bone') {
       // 旋转矩形
       const a = b.angle || 0;
       const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
       const lx = dx * Math.cos(-a) - dy * Math.sin(-a);
       const ly = dx * Math.sin(-a) + dy * Math.cos(-a);
       return Math.abs(lx) < (b.w || 10) / 2 + sr && Math.abs(ly) < (b.h || 10) / 2 + sr;
+    }
+    if (b.type === 'ring') {
+      // 环形波：命中在环带上
+      const d = Math.hypot(this.soul.x - b.x, this.soul.y - b.y);
+      return Math.abs(d - b.r) < 7 + sr;
+    }
+    if (b.type === 'cross') {
+      const d = Math.hypot(this.soul.x - b.x, this.soul.y - b.y);
+      return d < b.r * 0.8 + sr;
     }
     if (b.type === 'tent') {
       return this.soul.x > b.x - (b.w || 20) / 2 - sr && this.soul.x < b.x + (b.w || 20) / 2 + sr
@@ -1203,8 +1258,18 @@ export class BattleScene implements Scene {
     const k = 10 * dt;
     this.box.w += (this.box.tw - this.box.w) * k;
     this.box.h += (this.box.th - this.box.h) * k;
-    this.box.x = W / 2 - this.box.w / 2;
-    this.box.y = 300 - this.box.h / 2;
+    // v2：弹幕箱位置偏移（招式可驱动箱体平移）
+    const ox = this.box.ox || 0, oy = this.box.oy || 0;
+    this.box.ox = ox + ((this.box.tox || 0) - ox) * k;
+    this.box.oy = oy + ((this.box.toy || 0) - oy) * k;
+    this.box.x = W / 2 - this.box.w / 2 + (this.box.ox || 0);
+    this.box.y = 300 - this.box.h / 2 + (this.box.oy || 0);
+    // v2：战场旋转平滑逼近（Last Breath 式倒转）
+    const dr = this.bf.rotTo - this.bf.rot;
+    const maxStep = 3.4 * dt;
+    if (Math.abs(dr) <= maxStep) this.bf.rot = this.bf.rotTo;
+    else this.bf.rot += Math.sign(dr) * maxStep;
+    this.worldRot = this.bf.rot;
   }
 
   /* ============================================================
@@ -1217,6 +1282,15 @@ export class BattleScene implements Scene {
     g.save();
     if (this.shake > 0) g.translate((rng() - 0.5) * this.shake * 16, (rng() - 0.5) * this.shake * 16);
 
+    /* ★ v2：战场旋转（Last Breath 式整屏倒转）——包住敌人+弹幕箱+灵魂 */
+    const rotated = Math.abs(this.bf.rot) > 0.005;
+    if (rotated) {
+      g.save();
+      g.translate(W / 2, H / 2);
+      g.rotate(this.bf.rot);
+      g.translate(-W / 2, -H / 2);
+    }
+
     // 敌人
     this.enemies.forEach((e, i) => {
       if (e.spared) return;
@@ -1228,8 +1302,28 @@ export class BattleScene implements Scene {
       const sway = Math.sin(bt / 540 + i * 1.7) * 1.6;
       const x = this.enemyX(i) + sway + (e.shake > 0 ? (rng() - 0.5) * 10 : 0);
       const y = this.enemyY(e) + bob;
-      const spr = SPR[e.def.sprite];
+      // ★ v2：招式换装（096暴怒/682哗哮）
+      const isAttacker = e === this.patternEnemy;
+      const sprKey = (isAttacker && this.swapSprite && SPR[this.swapSprite]) ? this.swapSprite : e.def.sprite;
+      const spr = SPR[sprKey] || SPR[e.def.sprite];
+      // ★ v2：出招前冲演出（横幅前 0.5s，向弹幕箱方向压近）
+      let lunge = 0;
+      if (this.atkBanner && isAttacker && this.atkBanner.t > 0.85) {
+        lunge = Math.sin((1.35 - this.atkBanner.t) / 0.5 * Math.PI) * 13;
+      }
       if (spr) {
+        // ★ v2：狂暴红晕 / 出招色晕（敌后辐射光）
+        const auraColor = this.bf.rage && isAttacker ? '#c81423' : (this.atkBanner && isAttacker ? this.atkBanner.color : null);
+        if (auraColor && !e.dead) {
+          const ap = 0.16 + Math.sin(bt / 130) * 0.07;
+          const grad = g.createRadialGradient(x, y - spr.height * 0.45, 8, x, y - spr.height * 0.45, spr.width * 0.72);
+          grad.addColorStop(0, auraColor);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          g.globalAlpha = ap * dissolve;
+          g.fillStyle = grad;
+          g.fillRect(x - spr.width, y - spr.height - 30, spr.width * 2, spr.height + 60);
+          g.globalAlpha = 1;
+        }
         // 脚部接地阴影（随呼吸缩放）
         g.globalAlpha = 0.22 * dissolve;
         g.fillStyle = '#000';
@@ -1242,11 +1336,15 @@ export class BattleScene implements Scene {
         } else {
           g.globalAlpha = dissolve;
         }
+        // 心智回响：幽灵闪烁
+        if (e.def.id === 'echo') g.globalAlpha *= 0.72 + Math.sin(bt / 140) * 0.22;
         // 死亡溶解：轻微上移 + 像素抖动
-        const dy = e.dead ? -e.deadT * 26 : 0;
+        const dy = (e.dead ? -e.deadT * 26 : 0) + lunge;
         const jx = e.dead ? (rng() - 0.5) * 3 : 0;
         g.drawImage(spr, Math.round(x - spr.width / 2 + jx), Math.round(y - spr.height + dy));
         g.globalAlpha = 1;
+        // ★ v2：环境装饰粒子（泪流/吐息/虚空卡牌/落尘/蝇群/目镜扫光）
+        if (!e.dead) this.drawEnemyDecor(g, e, x, y - lunge, spr);
       }
       // 名字（居中）+ 血条（缓动）
       const spareable = e.pacified >= e.def.spareAt;
@@ -1321,7 +1419,7 @@ export class BattleScene implements Scene {
       }
     }
 
-    // 战斗箱（双层描边 + 微光）
+    // 战斗箱（双层描边 + 协议色内晕 + 微光）
     g.strokeStyle = 'rgba(232,230,221,0.25)';
     g.lineWidth = 6;
     g.strokeRect(this.box.x - 2, this.box.y - 2, this.box.w + 4, this.box.h + 4);
@@ -1330,6 +1428,15 @@ export class BattleScene implements Scene {
     g.strokeRect(this.box.x, this.box.y, this.box.w, this.box.h);
     g.fillStyle = 'rgba(0,0,0,0.85)';
     g.fillRect(this.box.x + 2, this.box.y + 2, this.box.w - 4, this.box.h - 4);
+    // ★ v2：当前协议色内描边（弹幕期间呼吸）
+    if (this.phase === 'enemyTurn' || this.phase === 'attackAnim') {
+      const minfo = SOUL_INFO[this.soulMode];
+      g.globalAlpha = 0.30 + Math.sin(Date.now() / 260) * 0.12;
+      g.strokeStyle = minfo.color;
+      g.lineWidth = 1.5;
+      g.strokeRect(this.box.x + 4.5, this.box.y + 4.5, this.box.w - 9, this.box.h - 9);
+      g.globalAlpha = 1;
+    }
 
     // 箱内内容
     g.save();
@@ -1427,7 +1534,13 @@ export class BattleScene implements Scene {
     // 死亡动画
     if (this.phase === 'dead') this.drawDead(g);
 
+    // ★ v2：战场旋转包裹层结束（回正后底部 UI 始终正立）
+    if (rotated) g.restore();
+
     g.restore();
+
+    // ★ v2：招式名横幅（大字演出）
+    if (this.atkBanner) this.drawAtkBanner(g);
 
     // 意志提升横幅
     if (this.lvBanner) {
@@ -1696,26 +1809,54 @@ export class BattleScene implements Scene {
     drawText(g, 'Z —— 停在中心！命中中心可会心', this.box.x + 18, this.box.y + this.box.h - 26, PAL.uiDim, 12);
   }
 
+  /* ---------------- v2 弹幕绘制（辉光+拖尾+新弹型） ---------------- */
+
   private drawBullets(g: CanvasRenderingContext2D) {
+    const now = Date.now();
+    const PI2 = Math.PI * 2;
     for (const b of this.bullets) {
       const warning = b.t < (b.warn || 0);
+      const glow = b.glow || b.color;
+      const seed = b.seed || (b.seed = Math.floor(rng() * 1000));
+      /* ★ 辉光底（廉价径向模拟，不用 shadowBlur） */
+      if (!warning && b.type !== 'word' && b.type !== 'ring') {
+        g.globalAlpha = 0.18;
+        g.fillStyle = glow;
+        g.beginPath(); g.arc(b.x, b.y, b.r * 2.1, 0, PI2); g.fill();
+        g.globalAlpha = 1;
+      }
+      /* ★ 拖尾 */
+      if (b.trail && b.trail.length > 1 && !warning && b.type !== 'ring') {
+        for (let k = 1; k < Math.min(b.trail.length, 6); k++) {
+          const tp = b.trail[k];
+          g.globalAlpha = 0.28 * (1 - k / 6);
+          g.fillStyle = glow;
+          const rr = Math.max(1.5, b.r * (1 - k * 0.13));
+          g.beginPath(); g.arc(tp.x, tp.y, rr, 0, PI2); g.fill();
+        }
+        g.globalAlpha = 1;
+      }
       g.save();
       switch (b.type) {
         case 'circle':
         case 'orb': {
           if (warning) {
-            g.globalAlpha = 0.35;
+            g.globalAlpha = 0.35 + Math.sin(now / 55 + seed) * 0.12;
+            g.strokeStyle = b.color; g.lineWidth = 1.5;
+            g.beginPath(); g.arc(b.x, b.y, b.r, 0, PI2); g.stroke();
             g.fillStyle = b.color;
-            g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
+            g.beginPath(); g.arc(b.x, b.y, 2, 0, PI2); g.fill();
           } else {
-            g.fillStyle = b.color;
-            g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
-            g.fillStyle = 'rgba(255,255,255,0.5)';
-            g.beginPath(); g.arc(b.x - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.45, 0, Math.PI * 2); g.fill();
+            const grd = g.createRadialGradient(b.x - b.r * 0.3, b.y - b.r * 0.3, b.r * 0.15, b.x, b.y, b.r);
+            grd.addColorStop(0, '#ffffff');
+            grd.addColorStop(0.5, b.color);
+            grd.addColorStop(1, b.color);
+            g.fillStyle = grd;
+            g.beginPath(); g.arc(b.x, b.y, b.r, 0, PI2); g.fill();
             if (b.type === 'orb') {
-              g.strokeStyle = 'rgba(255,255,255,0.6)';
+              g.strokeStyle = 'rgba(255,255,255,0.65)';
               g.lineWidth = 1.5;
-              g.beginPath(); g.arc(b.x, b.y, b.r + 3, 0, Math.PI * 2); g.stroke();
+              g.beginPath(); g.arc(b.x, b.y, b.r + 3 + Math.sin(now / 90 + seed) * 1.2, 0, PI2); g.stroke();
             }
           }
           break;
@@ -1724,35 +1865,78 @@ export class BattleScene implements Scene {
           const a = Math.atan2(b.vy, b.vx);
           g.translate(b.x, b.y);
           g.rotate(a);
-          g.fillStyle = warning ? 'rgba(185,194,201,0.35)' : b.color;
-          g.beginPath();
-          g.moveTo(8, 0); g.lineTo(-6, -5); g.lineTo(-6, 5);
-          g.closePath(); g.fill();
+          if (warning) {
+            g.globalAlpha = 0.4;
+            g.strokeStyle = b.color; g.lineWidth = 1.5;
+            g.beginPath(); g.moveTo(10, 0); g.lineTo(-7, -6); g.lineTo(-7, 6); g.closePath(); g.stroke();
+          } else {
+            // 晶体主体
+            g.fillStyle = b.color;
+            g.beginPath();
+            g.moveTo(10, 0); g.lineTo(-7, -6); g.lineTo(-7, 6);
+            g.closePath(); g.fill();
+            // 棱面高光
+            g.fillStyle = 'rgba(255,255,255,0.65)';
+            g.beginPath();
+            g.moveTo(10, 0); g.lineTo(-7, -2); g.lineTo(-7, 1);
+            g.closePath(); g.fill();
+            // 尾尖暗面
+            g.fillStyle = 'rgba(0,0,0,0.28)';
+            g.beginPath();
+            g.moveTo(-7, 3); g.lineTo(-7, 6); g.lineTo(0, 2);
+            g.closePath(); g.fill();
+          }
           break;
         }
         case 'beam': {
           g.translate(b.x, b.y);
           g.rotate(b.angle || 0);
+          const bw = b.w || 10, bh = b.h || 10;
           if (warning) {
+            g.globalAlpha = 0.55 + Math.sin(now / 50 + seed) * 0.25;
             g.strokeStyle = b.color;
-            g.lineWidth = 2;
-            g.strokeRect(-(b.w || 10) / 2, -(b.h || 10) / 2, b.w || 10, b.h || 10);
+            g.lineWidth = 1.5;
+            g.setLineDash([5, 4]);
+            g.strokeRect(-bw / 2, -bh / 2, bw, bh);
+            g.setLineDash([]);
           } else {
+            // 外层
             g.fillStyle = b.color;
-            g.fillRect(-(b.w || 10) / 2, -(b.h || 10) / 2, b.w || 10, b.h || 10);
-            g.fillStyle = 'rgba(255,255,255,0.45)';
-            g.fillRect(-(b.w || 10) / 4, -(b.h || 10) / 2, (b.w || 10) / 2, b.h || 10);
+            g.fillRect(-bw / 2, -bh / 2, bw, bh);
+            // 中层
+            g.fillStyle = 'rgba(255,255,255,0.42)';
+            g.fillRect(-bw / 2, -bh / 4, bw, bh / 2);
+            // 白芯
+            g.fillStyle = 'rgba(255,255,255,0.9)';
+            g.fillRect(-bw / 2, -Math.max(1.5, bh * 0.12), bw, Math.max(3, bh * 0.24));
+            // 边缘电花
+            if (Math.floor(now / 45 + seed) % 3 === 0) {
+              g.fillStyle = '#ffffff';
+              g.fillRect(-bw / 2 + rng() * bw, -bh / 2 - 2, 2, 2);
+              g.fillRect(-bw / 2 + rng() * bw, bh / 2, 2, 2);
+            }
           }
           break;
         }
         case 'static': {
+          const w = b.w || 12, h = b.h || 12;
           if (warning) {
-            g.strokeStyle = 'rgba(232,230,221,0.5)';
+            g.strokeStyle = 'rgba(232,230,221,0.55)';
             g.lineWidth = 1.5;
-            g.strokeRect(b.x - (b.w || 12) / 2, b.y - (b.h || 12) / 2, b.w || 12, b.h || 12);
+            g.strokeRect(b.x - w / 2, b.y - h / 2, w, h);
           } else {
-            g.fillStyle = Math.floor(Date.now() / 40) % 2 === 0 ? b.color : '#9a9890';
-            g.fillRect(b.x - (b.w || 12) / 2, b.y - (b.h || 12) / 2, b.w || 12, b.h || 12);
+            g.fillStyle = b.color;
+            g.fillRect(b.x - w / 2, b.y - h / 2, w, h);
+            // 闪电裂纹
+            g.strokeStyle = Math.floor(now / 40 + seed) % 2 === 0 ? '#ffffff' : '#9a9890';
+            g.lineWidth = 1.5;
+            g.beginPath();
+            const x0 = b.x - w / 2 + 2;
+            const y0 = b.y - h / 2 + 2;
+            g.moveTo(x0 + (seed % 5), y0);
+            g.lineTo(x0 + ((seed * 7) % 9), y0 + h / 2);
+            g.lineTo(x0 + ((seed * 3) % 9), y0 + h - 2);
+            g.stroke();
           }
           break;
         }
@@ -1763,40 +1947,383 @@ export class BattleScene implements Scene {
             g.lineWidth = 2;
             g.setLineDash([6, 4]);
             g.strokeRect(b.x - w / 2, b.y - h / 2, w, h);
+            g.setLineDash([]);
           } else {
+            // 主体
             g.fillStyle = '#14171c';
             g.fillRect(b.x - w / 2, b.y - h / 2, w, h);
             g.strokeStyle = '#3a4048';
             g.lineWidth = 2;
             g.strokeRect(b.x - w / 2, b.y - h / 2, w, h);
+            // 吸盘（呼吸）
+            g.globalAlpha = 0.7;
+            g.fillStyle = '#58606c';
+            for (let sx = -w / 2 + 5; sx < w / 2 - 2; sx += 8) {
+              for (let sy = -h / 2 + 5; sy < h / 2 - 2; sy += 8) {
+                g.beginPath();
+                g.arc(b.x + sx, b.y + sy, 1.6 + Math.sin(now / 120 + sx + sy) * 0.5, 0, PI2);
+                g.fill();
+              }
+            }
+            g.globalAlpha = 1;
           }
           break;
         }
         case 'word': {
-          if (!warning) {
-            drawText(g, b.word || '?', b.x - 8, b.y - 9, b.color, 16, true);
-          } else {
-            g.globalAlpha = 0.4;
-            drawText(g, b.word || '?', b.x - 8, b.y - 9, b.color, 16, true);
-          }
+          const jx = Math.sin(now / 95 + seed) * 1.5;
+          const jy = Math.cos(now / 120 + seed) * 1.2;
+          g.globalAlpha = warning ? 0.42 : 1;
+          // 辉光字
+          g.globalAlpha *= 1;
+          drawText(g, b.word || '?', b.x - 8 + jx + 1, b.y - 9 + jy + 1, glow, 16, true);
+          drawText(g, b.word || '?', b.x - 8 + jx, b.y - 9 + jy, b.color, 16, true);
+          g.globalAlpha = 1;
           break;
         }
         case 'hand': {
+          g.translate(b.x, b.y);
+          const wig = Math.sin(now / 70 + seed) * 0.25;
+          g.rotate(wig * 0.3);
           g.fillStyle = b.color;
-          g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2); g.fill();
+          // 掌
+          g.beginPath(); g.arc(0, 0, b.r, 0, PI2); g.fill();
+          // 五指（摆动）
           g.strokeStyle = b.color;
-          g.lineWidth = 2;
-          for (let k = -1; k <= 1; k++) {
+          g.lineWidth = 2.5;
+          g.lineCap = 'round';
+          for (let k = -2; k <= 2; k++) {
+            const fa = -Math.PI / 2 + k * 0.42 + wig * (k % 2 ? 1 : -1);
             g.beginPath();
-            g.moveTo(b.x + k * 4, b.y - b.r);
-            g.lineTo(b.x + k * 5, b.y - b.r - 6);
+            g.moveTo(Math.cos(fa) * b.r * 0.7, Math.sin(fa) * b.r * 0.7);
+            g.lineTo(Math.cos(fa) * (b.r + 8), Math.sin(fa) * (b.r + 8));
             g.stroke();
+          }
+          g.lineCap = 'butt';
+          // 掌心纹
+          g.strokeStyle = 'rgba(0,0,0,0.3)';
+          g.lineWidth = 1;
+          g.beginPath(); g.arc(0, 1, b.r * 0.45, 0.4, Math.PI - 0.4); g.stroke();
+          break;
+        }
+        /* ---------------- v2 新弹型 ---------------- */
+        case 'bone': {
+          g.translate(b.x, b.y);
+          g.rotate(b.angle ?? Math.atan2(b.vy, b.vx));
+          const L = b.w || 26, R = (b.h || 8) / 2;
+          if (warning) {
+            g.globalAlpha = 0.5;
+            g.strokeStyle = b.color; g.lineWidth = 1.5;
+            g.strokeRect(-L / 2, -R - 2, L, R * 2 + 4);
+          } else {
+            // 骨干
+            g.fillStyle = b.color;
+            g.fillRect(-L / 2 + R * 0.8, -R * 0.55, L - R * 1.6, R * 1.1);
+            // 四个骨节球
+            const knob = (kx: number, ky: number) => {
+              g.beginPath(); g.arc(kx, ky, R * 0.72, 0, PI2); g.fill();
+            };
+            knob(-L / 2 + R * 0.8, -R * 0.62);
+            knob(-L / 2 + R * 0.8, R * 0.62);
+            knob(L / 2 - R * 0.8, -R * 0.62);
+            knob(L / 2 - R * 0.8, R * 0.62);
+            // 高光
+            g.fillStyle = 'rgba(255,255,255,0.75)';
+            g.fillRect(-L / 2 + R, -R * 0.5, L - R * 2, R * 0.34);
+          }
+          break;
+        }
+        case 'ring': {
+          if (warning) {
+            g.globalAlpha = 0.4 + Math.sin(now / 50 + seed) * 0.2;
+            g.fillStyle = b.color;
+            g.beginPath(); g.arc(b.x, b.y, 3 + Math.sin(now / 60) * 1.5, 0, PI2); g.fill();
+            g.strokeStyle = b.color; g.lineWidth = 1;
+            g.beginPath(); g.arc(b.x, b.y, 9, 0, PI2); g.stroke();
+          } else {
+            // 主环
+            g.strokeStyle = b.color;
+            g.lineWidth = 5;
+            g.beginPath(); g.arc(b.x, b.y, b.r, 0, PI2); g.stroke();
+            // 内亮环
+            g.strokeStyle = 'rgba(255,255,255,0.75)';
+            g.lineWidth = 1.5;
+            g.beginPath(); g.arc(b.x, b.y, b.r - 2, 0, PI2); g.stroke();
+            // 外淡环
+            g.globalAlpha = 0.3;
+            g.strokeStyle = b.color;
+            g.lineWidth = 2;
+            g.beginPath(); g.arc(b.x, b.y, b.r + 5, 0, PI2); g.stroke();
+            g.globalAlpha = 1;
+          }
+          break;
+        }
+        case 'saw': {
+          g.translate(b.x, b.y);
+          g.rotate(b.angle || 0);
+          if (warning) {
+            g.globalAlpha = 0.45 + Math.sin(now / 45 + seed) * 0.2;
+            g.strokeStyle = b.color; g.lineWidth = 1.5;
+            g.setLineDash([6, 5]);
+            g.beginPath(); g.arc(0, 0, b.r + 4, 0, PI2); g.stroke();
+            g.setLineDash([]);
+          } else {
+            // 锯齿盘
+            g.fillStyle = b.color;
+            g.beginPath();
+            const teeth = 9;
+            for (let k = 0; k < teeth * 2; k++) {
+              const aa = (k / (teeth * 2)) * PI2;
+              const rr = k % 2 === 0 ? b.r * 1.22 : b.r * 0.88;
+              const px = Math.cos(aa) * rr, py = Math.sin(aa) * rr;
+              if (k === 0) g.moveTo(px, py); else g.lineTo(px, py);
+            }
+            g.closePath(); g.fill();
+            // 中孔 + 阴影
+            g.fillStyle = 'rgba(0,0,0,0.4)';
+            g.beginPath(); g.arc(0, 0, b.r * 0.34, 0, PI2); g.fill();
+            g.fillStyle = 'rgba(255,255,255,0.8)';
+            g.fillRect(-1.5, -b.r * 0.75, 3, b.r * 0.4);
+          }
+          break;
+        }
+        case 'eye': {
+          if (warning) {
+            g.globalAlpha = 0.5;
+            g.strokeStyle = b.color; g.lineWidth = 1.5;
+            g.beginPath(); g.arc(b.x, b.y, b.r, 0, PI2); g.stroke();
+          } else {
+            // 眼球
+            g.fillStyle = '#e8e6dd';
+            g.beginPath(); g.arc(b.x, b.y, b.r, 0, PI2); g.fill();
+            // 血丝
+            g.strokeStyle = 'rgba(200,60,60,0.5)';
+            g.lineWidth = 1;
+            for (let k = 0; k < 3; k++) {
+              const aa = seed * 0.7 + k * 2.1;
+              g.beginPath();
+              g.moveTo(b.x + Math.cos(aa) * b.r, b.y + Math.sin(aa) * b.r);
+              g.lineTo(b.x + Math.cos(aa) * b.r * 0.55, b.y + Math.sin(aa) * b.r * 0.55);
+              g.stroke();
+            }
+            // 瞳孔追踪灵魂
+            const dx = this.soul.x - b.x, dy = this.soul.y - b.y;
+            const d = Math.max(1, Math.hypot(dx, dy));
+            const px = b.x + (dx / d) * b.r * 0.4, py = b.y + (dy / d) * b.r * 0.4;
+            g.fillStyle = b.color;
+            g.beginPath(); g.arc(px, py, b.r * 0.5, 0, PI2); g.fill();
+            g.fillStyle = '#0a0e12';
+            g.beginPath(); g.arc(px, py, b.r * 0.26, 0, PI2); g.fill();
+            // 眨眼（每 2.4s 一次）
+            const blinkP = (now / 240 + seed) % 1;
+            if (blinkP < 0.09) {
+              g.fillStyle = '#c9b8a8';
+              g.beginPath(); g.arc(b.x, b.y, b.r + 1, 0, PI2); g.fill();
+            }
+          }
+          break;
+        }
+        case 'cross': {
+          g.translate(b.x, b.y);
+          g.rotate(b.angle || 0);
+          const s = b.r * 0.9;
+          if (warning) {
+            g.globalAlpha = 0.5;
+            g.strokeStyle = b.color; g.lineWidth = 1.5;
+            g.strokeRect(-s, -s, s * 2, s * 2);
+          } else {
+            g.fillStyle = b.color;
+            g.fillRect(-s, -s * 0.34, s * 2, s * 0.68);
+            g.fillRect(-s * 0.34, -s, s * 0.68, s * 2);
+            g.fillStyle = 'rgba(255,255,255,0.7)';
+            g.fillRect(-s * 0.18, -s * 0.18, s * 0.36, s * 0.36);
+            g.fillStyle = 'rgba(0,0,0,0.25)';
+            g.fillRect(-s, s * 0.2, s * 2, s * 0.14);
           }
           break;
         }
       }
       g.restore();
     }
+  }
+
+  /* ---------------- v2 敌人环境装饰（活着的感觉） ---------------- */
+
+  private drawEnemyDecor(g: CanvasRenderingContext2D, e: BattleEnemy, x: number, y: number, spr: HTMLCanvasElement) {
+    const now = Date.now();
+    const h = spr.height, w = spr.width;
+    switch (e.def.id) {
+      case 'scp096': {
+        // 泪流（两道，从面部滑落）
+        g.fillStyle = '#bfe8f0';
+        for (let k = 0; k < 2; k++) {
+          const lx = x - 6 + k * 12;
+          const ph = ((now / 420 + k * 0.5) % 1);
+          const ly = y - h * 0.78 + ph * h * 0.34;
+          g.globalAlpha = 0.85 - ph * 0.7;
+          g.fillRect(lx, ly, 2, 4);
+          g.fillRect(lx - 1, ly + 5, 1, 2);
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'scp682': {
+        // 吻部热气（呼吸节律）
+        const mx = x - w * 0.34, my = y - h * 0.42;
+        for (let k = 0; k < 3; k++) {
+          const ph = ((now / 1600 + k * 0.33) % 1);
+          g.globalAlpha = 0.16 * (1 - ph);
+          g.fillStyle = '#d8e2e6';
+          g.beginPath();
+          g.arc(mx - ph * 14, my - ph * 16, 3 + ph * 5, 0, Math.PI * 2);
+          g.fill();
+        }
+        // 眼睛红光（周期闪）
+        const gl = (now / 2600) % 1;
+        if (gl < 0.12) {
+          g.globalAlpha = 0.9;
+          g.fillStyle = '#ff4a5a';
+          g.fillRect(x - w * 0.26, y - h * 0.72, 3, 2);
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'flickerer': {
+        // 风化落尘
+        g.fillStyle = '#8f9aa3';
+        for (let k = 0; k < 4; k++) {
+          const ph = ((now / 1900 + k * 0.25) % 1);
+          g.globalAlpha = 0.35 * (1 - ph);
+          g.fillRect(x - w * 0.4 + k * 11, y - h + 10 + ph * h, 2, 2);
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'scp610': {
+        // 蝇群环绕
+        g.fillStyle = '#3a3020';
+        for (let k = 0; k < 2; k++) {
+          const aa = now / 300 + k * Math.PI;
+          g.globalAlpha = 0.8;
+          g.fillRect(x + Math.cos(aa) * w * 0.42 - 1, y - h * 0.5 + Math.sin(aa * 1.7) * 12 - 1, 2, 2);
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'scp1440': {
+        // 虚空浮尘（从脚下升起）
+        g.fillStyle = '#b06fd8';
+        for (let k = 0; k < 5; k++) {
+          const ph = ((now / 2100 + k * 0.2) % 1);
+          g.globalAlpha = 0.5 * (1 - ph);
+          g.fillRect(x - w * 0.4 + k * 9, y - 6 - ph * h * 0.8, 2, 2);
+        }
+        // 一张漂浮的骨牌
+        const cy = y - h * 0.92 + Math.sin(now / 500) * 3;
+        g.globalAlpha = 0.9;
+        g.fillStyle = '#e8ddc0';
+        g.fillRect(x + w * 0.42, cy, 7, 9);
+        g.fillStyle = '#c8a03a';
+        g.fillRect(x + w * 0.42 + 1, cy + 1, 5, 7);
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'shadow': {
+        // 眼睛眨闪（随机位置）
+        const ph = Math.floor(now / 650);
+        for (let k = 0; k < 2; k++) {
+          const s1 = (ph * 37 + k * 91) % 100 / 100;
+          const s2 = (ph * 61 + k * 17) % 100 / 100;
+          if (s1 > 0.55) {
+            g.globalAlpha = 0.9;
+            g.fillStyle = '#ffffff';
+            g.fillRect(x - w * 0.3 + s2 * w * 0.6, y - h * 0.85 + s1 * h * 0.6, 2, 2);
+          }
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'mtf': case 'elite': case 'sigma': {
+        // 目镜扫光（周期掠过）
+        const ph = (now / 2400) % 1;
+        if (ph < 0.18) {
+          g.globalAlpha = 0.9;
+          g.fillStyle = '#ffffff';
+          const vx = x - 8 + (ph / 0.18) * 16;
+          g.fillRect(vx, y - h * 0.74, 3, 2);
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'scp3199': {
+        // 脚边卵泡
+        g.fillStyle = '#d8e2e6';
+        const ph = (now / 1100) % 1;
+        if (ph < 0.5) {
+          g.globalAlpha = 0.6;
+          g.beginPath(); g.arc(x + w * 0.42, y - 5 - Math.sin(now / 300) * 2, 2, 0, Math.PI * 2); g.fill();
+        }
+        g.globalAlpha = 1;
+        break;
+      }
+      case 'blob': {
+        // 表面气泡
+        const ph = (now / 1300) % 1;
+        g.globalAlpha = 0.7 * (1 - ph);
+        g.fillStyle = '#e8e6dd';
+        g.beginPath();
+        g.arc(x + w * 0.2, y - h * (0.55 + ph * 0.3), 1.5 + ph * 2, 0, Math.PI * 2);
+        g.fill();
+        g.globalAlpha = 1;
+        break;
+      }
+    }
+  }
+
+  /* ---------------- v2 招式名横幅 ---------------- */
+
+  private drawAtkBanner(g: CanvasRenderingContext2D) {
+    const b = this.atkBanner!;
+    const total = 1.35;
+    const t = total - b.t;                 // 已进行时间
+    const fadeIn = clamp(t / 0.12, 0, 1);
+    const fadeOut = clamp(b.t / 0.3, 0, 1);
+    const a = Math.min(fadeIn, fadeOut);
+    g.globalAlpha = a;
+    // 滑入位移
+    const slide = (1 - fadeIn) * 140;
+    const cx = W / 2 + slide * 0.4;
+    const cy = 196;
+    // 背景条
+    const bw = 320;
+    g.fillStyle = 'rgba(2,3,4,0.72)';
+    g.fillRect(cx - bw / 2, cy - 4, bw, 34);
+    // 双斜线装饰
+    g.strokeStyle = b.color;
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.moveTo(cx - bw / 2 - 26, cy + 26); g.lineTo(cx - bw / 2 + 2, cy - 4);
+    g.moveTo(cx + bw / 2 + 26, cy + 26); g.lineTo(cx + bw / 2 - 2, cy - 4);
+    g.stroke();
+    // 主题色小方块
+    g.fillStyle = b.color;
+    g.fillRect(cx - bw / 2 + 8, cy + 6, 14, 14);
+    g.fillStyle = '#0a0e12';
+    g.fillRect(cx - bw / 2 + 11, cy + 9, 8, 8);
+    // 招式名
+    const name = b.name || '???';
+    drawText(g, name, cx - name.length * 12 + 22, cy + 5, b.color, 22, true);
+    // 前冲阶段的冲击线
+    if (t < 0.5) {
+      g.globalAlpha = a * (1 - t / 0.5);
+      g.strokeStyle = b.color;
+      g.lineWidth = 1.5;
+      for (let k = 0; k < 3; k++) {
+        const ly = cy + 4 + k * 8;
+        const lx = cx - bw / 2 - 40 - k * 14 + t * 260;
+        g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx + 26, ly); g.stroke();
+      }
+    }
+    g.globalAlpha = 1;
   }
 
   private drawBottomUI(g: CanvasRenderingContext2D) {

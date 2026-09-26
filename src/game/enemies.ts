@@ -48,7 +48,8 @@ export interface Bullet {
   r: number;                 // 半径（碰撞）
   dmg: number;
   color: string;
-  type: 'circle' | 'shard' | 'beam' | 'static' | 'tent' | 'word' | 'orb' | 'hand';
+  type: 'circle' | 'shard' | 'beam' | 'static' | 'tent' | 'word' | 'orb' | 'hand'
+      | 'bone' | 'ring' | 'saw' | 'eye' | 'cross';
   t: number;
   active: boolean;
   warn: number;              // 预警时间（>0 时无伤害）
@@ -62,6 +63,11 @@ export interface Bullet {
   update?: (b: Bullet, bf: BF, dt: number) => void;
   hitOnce?: boolean;
   hasHit?: boolean;
+  /* --- v2 视觉/行为扩展 --- */
+  trail?: { x: number; y: number }[];  // 拖尾采样（battle 维护）
+  grow?: number;             // ring：每秒扩张像素
+  glow?: string;             // 辉光色（默认取 color）
+  seed?: number;             // 个体随机种子（闪烁相位）
   /* --- 协议扩展字段 --- */
   shootable?: boolean;       // 黄·脉冲：可被排斥脉冲击毁
   hpB?: number;              // 可击毁目标的耐久
@@ -71,7 +77,8 @@ export interface Bullet {
   airOnly?: boolean;         // 蓝·锚定：仅命中滞空状态（贴地规避）
 }
 
-export interface BFBox { x: number; y: number; w: number; h: number; tw: number; th: number; }
+export interface BFBox { x: number; y: number; w: number; h: number; tw: number; th: number;
+  ox?: number; oy?: number; tox?: number; toy?: number; }
 
 /** 战斗场 API（由 battle.ts 实现） */
 export interface BF {
@@ -84,6 +91,8 @@ export interface BF {
   staticFx: number;          // 0~1 静电强度（被拉伸的人）
   flash: number;             // 黑闪
   rage: boolean;             // 敌方狂暴（低血量：节奏加速）
+  rot: number;               // 当前战场旋转角（渲染+输入同步）
+  rotTo: number;             // 目标旋转角（battle 平滑逼近，招式可设）
 }
 
 export interface Pattern {
@@ -99,6 +108,9 @@ export interface Pattern {
   weight?: number;           // 选择权重（默认 1）
   phase2?: boolean;          // 低血量时优先
   anti?: 'edge' | 'center';  // 针对性：玩家爱贴边→edge · 爱居中→center
+  /* --- v2 排布/演出扩展 --- */
+  minTurn?: number;          // 第 N 回合后才解锁（并场简单→后期华丽）
+  swap?: string;             // 演出换装精灵键（如 096 暴怒形态）
 }
 
 /* ---------------- 弹幕工具 ---------------- */
@@ -182,7 +194,7 @@ const flickererPatterns: Pattern[] = [
           bf.spawn({
             x: bf.box.x + 14 + rng() * (bf.box.w - 28), y: bf.box.y - 6,
             vx: (rng() - 0.5) * 50, vy: 130 + rng() * 70,
-            r: 5, dmg: 3, color: '#b9c2c9', type: 'shard', warn: 0.25,
+            r: 5, dmg: 3, color: rng() < 0.22 ? '#a8c83c' : '#b9c2c9', type: 'shard', warn: 0.25,
           });
         }
       });
@@ -227,7 +239,7 @@ const mtfPatterns: Pattern[] = [
           const from = { x: bf.box.x + bf.box.w / 2, y: bf.box.y - 10 };
           const v = aimed(bf, from, 230);
           bf.spawn({
-            x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 4, dmg: 3, color: '#ffd93d', type: 'circle', warn: 0.3 + i * 0.14,
+            x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 4, dmg: 3, color: i === 1 ? '#e05252' : '#ffd93d', type: 'circle', warn: 0.3 + i * 0.14,
           });
         }
       }, 1.2);
@@ -265,7 +277,7 @@ const elitePatterns: Pattern[] = [
         const baseA = rng() * Math.PI * 2;
         for (let k = 0; k < 2; k++) {
           const b = bf.spawn({
-            x: cx, y: cy, vx: 0, vy: 0, r: 9, dmg: 4, color: '#e05252', type: 'beam',
+            x: cx, y: cy, vx: 0, vy: 0, r: 9, dmg: 4, color: k ? '#ffd93d' : '#e05252', type: 'beam',
             w: 130, h: 8, angle: baseA + k * Math.PI / 2, spin: 0.9, warn: 0.55, life: 2.2,
           });
           b.update = (bb) => { if (bb.angle !== undefined && bb.spin) bb.angle += bb.spin * bf.dt; };
@@ -659,7 +671,7 @@ const p096Patterns: Pattern[] = [
   },
   { // 捂脸尖叫
     dur: 7.5, boxW: 270, boxH: 150,
-    name: '捂脸尖叫', hint: '普通弹躲开，青弹静止', weight: 1, soul: 'cyan', phase2: true,
+    name: '捂脸尖叫', hint: '普通弹躲开，青弹静止', weight: 1, soul: 'cyan', phase2: true, swap: 'b_096r',
     update(bf) {
       every(bf, 'scream', 2.4, () => {
         bf.flash = 0.2;
@@ -999,6 +1011,429 @@ const p682Patterns: Pattern[] = [
 
 
 /* ============================================================
+ * 出招华丽化 v2 —— 新增花哨招式（多色弹幕 / 移动弹幕箱 /
+ * 战场旋转（Last Breath 式倒转）/ 追踪弹 / 环形波 / 换装演出）
+ * ============================================================ */
+
+/* ---------------- 闪烁者 · 石像行军 ---------------- */
+
+const flickererPatternsX: Pattern[] = [
+  {
+    dur: 7.5, boxW: 320, boxH: 130,
+    name: '石像行军', hint: '从队列缺口穿过', weight: 1, anti: 'center', minTurn: 1,
+    update(bf) {
+      every(bf, 'row', 1.7, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        const gap = 1 + Math.floor(rng() * 4);
+        const n = curDiff().rateMul < 0.9 ? 6 : 5;
+        for (let i = 0; i < n; i++) {
+          if (i === gap || i === gap + 1) continue;
+          bf.spawn({
+            x: dir > 0 ? bf.box.x - 12 - (i % 3) * 20 : bf.box.x + bf.box.w + 12 + (i % 3) * 20,
+            y: bf.box.y + 22 + (i % 3) * 34 + rng() * 6,
+            vx: dir * 95, vy: 0, r: 8, dmg: 3,
+            color: rng() < 0.25 ? '#a8c83c' : '#8f9aa3', type: 'shard', warn: 0.3, life: 6,
+          });
+        }
+      }, 0.8);
+      every(bf, 'dust', 0.4, () => {
+        bf.spawn({
+          x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 8,
+          vx: (rng() - 0.5) * 20, vy: 90, r: 3, dmg: 2, color: '#6b7580', type: 'circle', warn: 0.2,
+        });
+      }, 1.6);
+    },
+  },
+];
+
+/* ---------------- MTF · 交叉火力（移动弹幕箱） ---------------- */
+
+const mtfPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 280, boxH: 150,
+    name: '交叉火力', hint: '弹幕箱在移动——跟上火力网的缺口', weight: 1, minTurn: 1,
+    update(bf) {
+      bf.box.tox = Math.sin(bf.t * 0.85) * 44;
+      every(bf, 'L', 0.62, () => {
+        const y = bf.box.y + 18 + rng() * (bf.box.h - 36);
+        bf.spawn({ x: bf.box.x - 10, y, vx: 175, vy: (rng() - 0.5) * 36, r: 4, dmg: 3, color: '#ffd93d', type: 'circle', warn: 0.22, life: 3 });
+      });
+      every(bf, 'R', 0.62, () => {
+        const y = bf.box.y + 18 + rng() * (bf.box.h - 36);
+        bf.spawn({ x: bf.box.x + bf.box.w + 10, y, vx: -175, vy: (rng() - 0.5) * 36, r: 4, dmg: 3, color: '#e05252', type: 'circle', warn: 0.22, life: 3 });
+      }, 0.9);
+      every(bf, 'aim', 1.5, () => {
+        const from = { x: bf.box.x + bf.box.w / 2, y: bf.box.y - 12 };
+        const v = aimed(bf, from, 230);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 4, color: '#ffb56b', type: 'shard', warn: 0.28 });
+      }, 1.2);
+    },
+  },
+  {
+    dur: 7.5, boxW: 300, boxH: 140,
+    name: '空爆照明', hint: '照明弹炸开星火——远离爆心', weight: 1, anti: 'center', minTurn: 2,
+    update(bf) {
+      every(bf, 'flare', 1.9, () => {
+        const tx = bf.box.x + 26 + rng() * (bf.box.w - 52);
+        const ty = bf.box.y + 24 + rng() * (bf.box.h - 48);
+        const b = bf.spawn({ x: tx, y: bf.box.y - 12, vx: (tx - bf.soul.x) * 0.12, vy: 120, r: 6, dmg: 3, color: '#ffb56b', type: 'orb', warn: 0.2, life: 5 });
+        b.update = (bb) => {
+          if (bb.y > ty && !bb.hasHit) {
+            bb.hasHit = true;
+            bb.active = false;
+            for (let k = 0; k < 8; k++) {
+              const a = (k / 8) * Math.PI * 2 + rng() * 0.3;
+              bf.spawn({ x: bb.x, y: bb.y, vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, r: 4, dmg: 3, color: k % 2 ? '#ffd93d' : '#e8e6dd', type: 'shard', warn: 0.12, life: 1.1 });
+            }
+          }
+        };
+      }, 0.9);
+      every(bf, 'smoke', 0.9, () => {
+        bf.spawn({ x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 8, vx: (rng() - 0.5) * 26, vy: 84, r: 5, dmg: 2, color: '#9aa3ab', type: 'static', warn: 0.3, w: 11, h: 11, life: 2.4 });
+      }, 1.5);
+    },
+  },
+];
+
+/* ---------------- 精英 · 弹幕矩阵 ---------------- */
+
+const elitePatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 240, boxH: 180,
+    name: '弹幕矩阵', hint: '沿螺旋切线方向穿行', weight: 1, phase2: true, minTurn: 1,
+    update(bf) {
+      if (bf.state.ma === undefined) bf.state.ma = 0;
+      every(bf, 'sp', 0.10, () => {
+        bf.state.ma += 0.5;
+        const cx = bf.box.x + bf.box.w / 2, cy = bf.box.y + bf.box.h / 2;
+        const a = bf.state.ma;
+        for (let k = 0; k < 2; k++) {
+          const aa = a + k * Math.PI;
+          bf.spawn({
+            x: cx + Math.cos(aa) * 26, y: cy + Math.sin(aa) * 26,
+            vx: Math.cos(aa) * 118, vy: Math.sin(aa) * 118,
+            r: 4, dmg: 3, color: k ? '#ffd93d' : '#e05252', type: 'circle', warn: 0.15, life: 2.6,
+          });
+        }
+      }, 0.5);
+      every(bf, 'pulse', 2.6, () => { bf.flash = 0.1; }, 2.0);
+    },
+  },
+];
+
+/* ---------------- 队长 · 灭绝令（四面弹墙） ---------------- */
+
+const sigmaPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 250, boxH: 160,
+    name: '灭绝令·齐射墙', hint: '四面的火墙各有一个缺口', weight: 1.1, phase2: true, minTurn: 2,
+    update(bf) {
+      every(bf, 'wall', 2.2, () => {
+        const gapY = bf.box.y + 20 + rng() * (bf.box.h - 40);
+        for (let y = 8; y < bf.box.h; y += 22) {
+          const yy = bf.box.y + y;
+          if (Math.abs(yy - gapY) < 30) continue;
+          bf.spawn({ x: bf.box.x - 8, y: yy, vx: 130, vy: 0, r: 5, dmg: 4, color: '#ffd93d', type: 'shard', warn: 0.45, life: 4 });
+        }
+      }, 0.9);
+      every(bf, 'wallT', 2.2, () => {
+        const gapX = bf.box.x + 20 + rng() * (bf.box.w - 40);
+        for (let x = 8; x < bf.box.w; x += 22) {
+          const xx = bf.box.x + x;
+          if (Math.abs(xx - gapX) < 30) continue;
+          bf.spawn({ x: xx, y: bf.box.y - 8, vx: 0, vy: 130, r: 5, dmg: 4, color: '#e05252', type: 'shard', warn: 0.45, life: 4 });
+        }
+      }, 2.0);
+      every(bf, 'cannon', 3.2, () => {
+        bf.flash = 0.14;
+        const from = { x: bf.box.x + (rng() < 0.5 ? -10 : bf.box.w + 10), y: bf.box.y + bf.box.h / 2 };
+        const v = aimed(bf, from, 85);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 17, dmg: 5, color: '#c8433c', type: 'orb', warn: 0.4, life: 6 });
+      }, 1.5);
+    },
+  },
+];
+
+/* ---------------- 心智回响 · 回声低语（绕行螺旋） ---------------- */
+
+const echoPatternsX: Pattern[] = [
+  {
+    dur: 6.5, boxW: 230, boxH: 150,
+    name: '回声低语', hint: '低语从你身边旋入——穿过间隙', weight: 1, anti: 'edge',
+    update(bf) {
+      if (bf.state.oa === undefined) bf.state.oa = 0;
+      every(bf, 'orb', 0.17, () => {
+        bf.state.oa += 0.36;
+        const a = bf.state.oa;
+        const R = 96;
+        const tx = -Math.sin(a) * 92 + Math.cos(a) * -40;
+        const ty = Math.cos(a) * 92 + Math.sin(a) * -40;
+        bf.spawn({
+          x: bf.soul.x + Math.cos(a) * R, y: bf.soul.y + Math.sin(a) * R,
+          vx: tx, vy: ty, r: 5, dmg: 2,
+          color: rng() < 0.5 ? '#e8e6dd' : '#a9a698', type: 'word',
+          word: rng() < 0.5 ? '?' : '谁', warn: 0.15, life: 2.2,
+        });
+      }, 0.5);
+    },
+  },
+];
+
+/* ---------------- 被拉伸的人 · 空间折转（战场 180° 旋转） ---------------- */
+
+const slenderPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 300, boxH: 150,
+    name: '空间折转', hint: '它在折叠空间——世界倒转了', weight: 1.1, minTurn: 1, soul: 'red',
+    init(bf) { bf.rotTo = Math.PI; bf.staticFx = 0.35; },
+    update(bf) {
+      bf.staticFx = 0.3;
+      every(bf, 'col', 1.3, () => {
+        const safe = 30 + rng() * (bf.box.w - 110);
+        for (let x = 4; x < bf.box.w; x += 28) {
+          if (Math.abs(x - safe) < 42) continue;
+          bf.spawn({ x: bf.box.x + x, y: bf.box.y - 6, vx: 0, vy: 140 + rng() * 40, r: 8, dmg: 4, color: '#e8e6dd', type: 'static', warn: 0.35, w: 16, h: 16 });
+        }
+      }, 2.6);
+      every(bf, 'hand', 1.7, () => {
+        const side = Math.floor(rng() * 2);
+        const b = bf.spawn({ x: side ? bf.box.x - 8 : bf.box.x + bf.box.w + 8, y: bf.box.y + 20 + rng() * (bf.box.h - 40), vx: 0, vy: 0, r: 7, dmg: 4, color: '#e8e6dd', type: 'hand', life: 4 });
+        b.update = (bb) => { const v = aimed(bf, { x: bb.x, y: bb.y }, 66); bb.vx = v.vx; bb.vy = v.vy; };
+      }, 3.4);
+    },
+  },
+];
+
+/* ---------------- 普纽玛之影 · 万象·倒悬（整屏倒转 + 黄脉冲） ---------------- */
+
+const shadowPatternsX: Pattern[] = [
+  {
+    dur: 8.5, boxW: 260, boxH: 160,
+    name: '万象·倒悬', hint: '世界翻转了——黄·脉冲：击碎倒飞的凝视', weight: 1.3, phase2: true, minTurn: 2, soul: 'yellow',
+    init(bf) { bf.rotTo = Math.PI; },
+    update(bf) {
+      every(bf, 'eye', 1.9, () => {
+        const from = { x: bf.box.x + 14 + rng() * (bf.box.w - 28), y: bf.box.y + bf.box.h + 12 };
+        const v = aimed(bf, from, 72);
+        const b = bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 9, dmg: 4, color: '#58d6c8', type: 'eye', warn: 0.4, shootable: true, hpB: 1, life: 8 });
+        b.update = (bb) => {
+          const vv = aimed(bf, { x: bb.x, y: bb.y }, 52);
+          bb.vx += (vv.vx - bb.vx) * 0.02;
+          bb.vy += (vv.vy - bb.vy) * 0.02;
+        };
+      }, 1.2);
+      every(bf, 'word', 0.55, () => {
+        bf.spawn({
+          x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y + bf.box.h + 12,
+          vx: (rng() - 0.5) * 50, vy: -120 - rng() * 60, r: 8, dmg: 4,
+          color: rng() < 0.5 ? '#e8e6dd' : '#b06fd8', type: 'word', word: '为什么', warn: 0.2,
+        });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-096 · 悲恸涟漪（环形波） ---------------- */
+
+const p096PatternsX: Pattern[] = [
+  {
+    dur: 7.5, boxW: 260, boxH: 160,
+    name: '悲恸涟漪', hint: '青·惯性：波纹之间静止不动', weight: 1.2, soul: 'cyan', minTurn: 1,
+    update(bf) {
+      every(bf, 'ring', 2.1, () => {
+        const cx = bf.box.x + 30 + rng() * (bf.box.w - 60), cy = bf.box.y + 24 + rng() * (bf.box.h - 48);
+        const b = bf.spawn({ x: cx, y: cy, vx: 0, vy: 0, r: 6, dmg: 4, color: '#58d6c8', type: 'ring', warn: 0.4, stasis: true, life: 2.6 });
+        b.grow = 58;
+        b.update = (bb, _bf, dt) => { bb.r += (bb.grow || 50) * dt; };
+      });
+      every(bf, 'tear', 0.5, () => {
+        bf.spawn({ x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y - 10, vx: 0, vy: 130 + rng() * 50, r: 4, dmg: 3, color: '#d8e2e6', type: 'circle', warn: 0.25 });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-1048 · 造物军团（黄脉冲射爆行军熊） ---------------- */
+
+const bearPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 300, boxH: 140,
+    name: '造物军团', hint: '黄·脉冲：击碎行军的造物，躲开纸飞机', weight: 1.1, minTurn: 1, soul: 'yellow',
+    update(bf) {
+      every(bf, 'march', 1.5, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        const y = bf.box.y + 18 + rng() * (bf.box.h - 36);
+        const n = curDiff().rateMul < 0.9 ? 4 : 3;
+        for (let i = 0; i < n; i++) {
+          bf.spawn({
+            x: dir > 0 ? bf.box.x - 14 - i * 36 : bf.box.x + bf.box.w + 14 + i * 36,
+            y, vx: dir * 92, vy: 0, r: 9, dmg: 4, color: '#e8e6dd', type: 'orb',
+            warn: 0.3, shootable: true, hpB: 1, life: 7,
+          });
+        }
+      }, 0.7);
+      every(bf, 'plane', 0.8, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 12 };
+        const v = aimed(bf, from, 160);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 3, color: '#b08a62', type: 'shard', warn: 0.2, life: 4 });
+      }, 2.2);
+    },
+  },
+];
+
+/* ---------------- SCP-610 · 血肉盛宴（追踪弹 + 移动箱） ---------------- */
+
+const fleshPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 270, boxH: 150,
+    name: '血肉盛宴', hint: '绿·偏导：挡下绿色孢子回血，躲开赤红腐肉', weight: 1.1, minTurn: 1, soul: 'green',
+    update(bf) {
+      bf.box.tox = Math.sin(bf.t * 0.7) * 30;
+      every(bf, 'seek', 2.0, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 12 };
+        const parry = rng() < 0.4;
+        const b = bf.spawn({ x: from.x, y: from.y, vx: (rng() - 0.5) * 60, vy: 60, r: 8, dmg: 4, color: parry ? '#4ade80' : '#a8323c', type: 'orb', warn: 0.4, life: 7, parry });
+        b.update = (bb, _bf, dt) => {
+          const v = aimed(bf, { x: bb.x, y: bb.y }, 78);
+          bb.vx += (v.vx - bb.vx) * 1.6 * dt;
+          bb.vy += (v.vy - bb.vy) * 1.6 * dt;
+        };
+      }, 1.0);
+      every(bf, 'spray', 0.55, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y + bf.box.h + 12 };
+        const v = aimed(bf, from, 140);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 5, dmg: 3, color: '#d4707e', type: 'circle', warn: 0.25, life: 4 });
+      });
+    },
+  },
+];
+
+/* ---------------- SCP-3199 · 恶兆孵化（落卵孵出追猎者） ---------------- */
+
+const eggPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 290, boxH: 155,
+    name: '恶兆孵化', hint: '蓝·锚定：卵会孵出追猎者——跳过贴地震波', weight: 1.1, minTurn: 1, soul: 'blue',
+    update(bf) {
+      every(bf, 'egg', 1.7, () => {
+        const tx = bf.box.x + 20 + rng() * (bf.box.w - 40);
+        const b = bf.spawn({ x: tx, y: bf.box.y - 12, vx: 0, vy: 130, r: 7, dmg: 3, color: '#e8ddc0', type: 'orb', warn: 0, life: 9 });
+        b.update = (bb) => {
+          if (bb.t > 0.95 && !bb.hasHit) {
+            bb.hasHit = true;
+            bb.active = false;
+            for (let k = 0; k < 3; k++) {
+              const a = -Math.PI / 2 + (k - 1) * 0.7;
+              const s = bf.spawn({ x: bb.x, y: bb.y, vx: Math.cos(a) * 105, vy: Math.sin(a) * 105, r: 5, dmg: 3, color: '#d8dce0', type: 'shard', warn: 0.18, life: 4 });
+              s.update = (ss, _bf2, dt2) => {
+                const v = aimed(bf, { x: ss.x, y: ss.y }, 96);
+                ss.vx += (v.vx - ss.vx) * 1.3 * dt2;
+                ss.vy += (v.vy - ss.vy) * 1.3 * dt2;
+              };
+            }
+          }
+        };
+      }, 0.9);
+      every(bf, 'sweep', 2.0, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        bf.spawn({
+          x: dir > 0 ? bf.box.x : bf.box.x + bf.box.w,
+          y: bf.box.y + bf.box.h - 14, vx: dir * 160, vy: 0,
+          r: 12, dmg: 4, color: '#e2b13c', type: 'beam', w: 24, h: 24, warn: 0.5, life: 4, floor: true,
+        });
+      }, 1.3);
+    },
+  },
+];
+
+/* ---------------- SCP-1440 · 虚实颠倒 / 死神牌局（整屏倒转招牌技） ---------------- */
+
+const oldmanPatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 280, boxH: 150,
+    name: '虚实颠倒', hint: '现实翻了个面——一切都在倒着坠落', weight: 1.2, minTurn: 1, soul: 'red',
+    init(bf) { bf.rotTo = Math.PI; },
+    update(bf) {
+      every(bf, 'card', 0.42, () => {
+        bf.spawn({
+          x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y + bf.box.h + 12,
+          vx: (rng() - 0.5) * 36, vy: -100 - rng() * 60, r: 7, dmg: 3,
+          color: rng() < 0.35 ? '#c8a03a' : '#e8e6dd', type: 'word',
+          word: rng() < 0.5 ? '牌' : '终', warn: 0.2,
+        });
+      });
+      every(bf, 'tide', 1.9, () => {
+        const gapY = bf.box.y + 20 + rng() * (bf.box.h - 40);
+        for (let i = 0; i < 8; i++) {
+          bf.spawn({
+            x: bf.box.x - 10 - i * 24, y: gapY + (rng() - 0.5) * 80,
+            vx: 175, vy: (rng() - 0.5) * 20, r: 5, dmg: 3, color: '#9aa3ab', type: 'shard', warn: 0.3, life: 4,
+          });
+        }
+      });
+    },
+  },
+  {
+    dur: 8, boxW: 300, boxH: 160,
+    name: '死神牌局', hint: '骨牌墙的缺口就是你的生路', weight: 1.2, minTurn: 2, phase2: true, soul: 'red',
+    update(bf) {
+      every(bf, 'wall', 2.4, () => {
+        const vertical = rng() < 0.5;
+        if (vertical) {
+          const gapY = bf.box.y + 24 + rng() * (bf.box.h - 48);
+          for (let y = 10; y < bf.box.h; y += 30) {
+            const yy = bf.box.y + y;
+            if (Math.abs(yy - gapY) < 34) continue;
+            bf.spawn({ x: bf.box.x + bf.box.w + 12, y: yy, vx: -120, vy: 0, r: 12, dmg: 4, color: '#e8ddc0', type: 'bone', w: 30, h: 9, warn: 0.5, life: 5, angle: Math.PI / 2 });
+          }
+        } else {
+          const gapX = bf.box.x + 24 + rng() * (bf.box.w - 48);
+          for (let x = 10; x < bf.box.w; x += 30) {
+            const xx = bf.box.x + x;
+            if (Math.abs(xx - gapX) < 34) continue;
+            bf.spawn({ x: xx, y: bf.box.y - 12, vx: 0, vy: 120, r: 12, dmg: 4, color: '#c8a03a', type: 'bone', w: 30, h: 9, warn: 0.5, life: 5, angle: 0 });
+          }
+        }
+      }, 1.0);
+      every(bf, 'cross', 1.1, () => {
+        const from = { x: bf.box.x + (rng() < 0.5 ? -10 : bf.box.w + 10), y: bf.box.y + rng() * bf.box.h };
+        const v = aimed(bf, from, 150);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 8, dmg: 4, color: '#c8a03a', type: 'cross', warn: 0.28, spin: 2.2, life: 5 });
+      }, 1.8);
+    },
+  },
+];
+
+/* ---------------- SCP-682 · 死亡翻滚（旋转锯轮 + 咆哮换装） ---------------- */
+
+const p682PatternsX: Pattern[] = [
+  {
+    dur: 8, boxW: 300, boxH: 150,
+    name: '死亡翻滚', hint: '蓝·锚定：跳过翻滚的骨刃', weight: 1.2, phase2: true, soul: 'blue', swap: 'b_682b', minTurn: 1,
+    update(bf) {
+      every(bf, 'roll', 2.2, () => {
+        const dir = rng() < 0.5 ? 1 : -1;
+        const b = bf.spawn({
+          x: dir > 0 ? bf.box.x - 20 : bf.box.x + bf.box.w + 20,
+          y: bf.box.y + bf.box.h - 26, vx: dir * 150, vy: 0,
+          r: 15, dmg: 5, color: '#f7f3e2', type: 'saw', warn: 0.55, life: 4.5, floor: true,
+        });
+        b.angle = 0;
+        b.spin = 9;
+      }, 1.0);
+      every(bf, 'acid', 0.5, () => {
+        bf.spawn({ x: bf.box.x + 10 + rng() * (bf.box.w - 20), y: bf.box.y - 10, vx: (rng() - 0.5) * 24, vy: 140 + rng() * 50, r: 5, dmg: 4, color: '#a8c83c', type: 'orb', warn: 0.22 });
+      });
+      every(bf, 'bone', 1.6, () => {
+        const from = { x: bf.box.x + rng() * bf.box.w, y: bf.box.y - 12 };
+        const v = aimed(bf, from, 120);
+        bf.spawn({ x: from.x, y: from.y, vx: v.vx, vy: v.vy, r: 6, dmg: 4, color: '#e8ddc0', type: 'bone', w: 26, h: 8, warn: 0.3, life: 4 });
+      }, 2.8);
+    },
+  },
+];
+
+/* ============================================================
  * 敌人注册表
  * ============================================================ */
 
@@ -1019,7 +1454,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
       { name: '凝视', id: 'stare', run: (e) => { e.pacified++; return '你死死盯着它。它的裂纹停止了扩散。'; } },
       { name: '静止不动', id: 'still', run: (e) => { e.pacified++; return '你像一座雕像一样站在原地。它似乎把你当成了同类。'; } },
     ],
-    patterns: flickererPatterns,
+    patterns: [...flickererPatterns, ...flickererPatternsX],
     dust: '#8f9aa3',
     onSpareText: '闪烁者失去了兴趣，退回黑暗。',
     onKillText: '闪烁者碎成了一地混凝土块和断裂的臂刃。',
@@ -1043,7 +1478,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '你掀开面罩——他还没准备好听你说话。先呼喊。';
       } },
     ],
-    patterns: mtfPatterns,
+    patterns: [...mtfPatterns, ...mtfPatternsX],
     dust: '#46525f',
     onSpareText: '士兵慢慢后退，消失在走廊尽头。他什么都没有上报。',
     onKillText: '士兵倒下了。他的对讲机里，有人在呼叫他的呼号。',
@@ -1068,7 +1503,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '你举起手。他还不够信任你。';
       } },
     ],
-    patterns: elitePatterns,
+    patterns: [...elitePatterns, ...elitePatternsX],
     dust: '#39424d',
     onSpareText: '精英收枪，敬了一个不标准的礼，转身离开。',
     onKillText: '精英倒下了。他的面罩裂开，露出一张非常年轻的脸。',
@@ -1109,7 +1544,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     acts: [
       { name: '深呼吸', id: 'breath', run: (e) => { e.pacified++; return '你数着呼吸。一。二。三。回响的声音小了下去。'; } },
     ],
-    patterns: echoPatterns,
+    patterns: [...echoPatterns, ...echoPatternsX],
     dust: '#e8e6dd',
     onSpareText: '回响像晨雾一样散了。你还记得你的名字。',
     onKillText: '你驱散了回响。头很疼。',
@@ -1134,14 +1569,14 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '你喊了出来。但他还在等你说别的什么。';
       } },
     ],
-    patterns: sigmaPatterns,
+    patterns: [...sigmaPatterns, ...sigmaPatternsX],
     dust: '#39424d',
     onSpareText: '队长关掉了对讲机。他把一条安全通道的坐标写在弹壳上，抛给你。',
     onKillText: '队长靠着墙滑坐下去，红色的目镜暗了。他最后看了一眼西边的天空。',
   },
   slender: {
     id: 'slender', name: '被拉伸的人', hp: 999, atk: 4, def: 99,
-    sprite: 'b_slender', yoff: 40,
+    sprite: 'b_slender', yoff: 28,
     checkText: '被拉伸的人 —— 像它周围的空间被拉伸了一样。ATK 4。你的武器对它没有意义。它不是来杀你的。活下来。',
     flavor: [
       '它周围的空间在扭曲。它的下巴成直角摆动。',
@@ -1155,7 +1590,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
       { name: '观察', id: 'watch', run: () => '它的轮廓在抖。不是攻击姿态——是……敲门。它想给你看什么。' },
       { name: '平复心绪', id: 'calm', run: () => '你想起了珠宝店里那句话：「我希望你至少能找到你所寻找的东西。」心跳慢了下来。' },
     ],
-    patterns: slenderPatterns,
+    patterns: [...slenderPatterns, ...slenderPatternsX],
     noKill: true,
     dust: '#1c2026',
     onSpareText: '',
@@ -1182,7 +1617,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
       } },
       { name: '坚持到底', id: 'endure', run: (e) => { e.mood++; return '你站直了。护具的琥珀色界面在黑暗里像一颗小小的太阳。'; } },
     ],
-    patterns: shadowPatterns,
+    patterns: [...shadowPatterns, ...shadowPatternsX],
     noKill: true,
     dust: '#0a0e12',
     onSpareText: '',
@@ -1211,7 +1646,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '你退了半步——太快了。它的呜咽变了调。先移开视线。';
       } },
     ],
-    patterns: p096Patterns,
+    patterns: [...p096Patterns, ...p096PatternsX],
     noKill: true,
     dust: '#d8dce0',
     onSpareText: '哭声停了。它把自己蜷得更紧，好像全世界都不存在——包括你。',
@@ -1237,7 +1672,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '它没接。它还不确定你是不是朋友。先保持静止。';
       } },
     ],
-    patterns: bearPatterns,
+    patterns: [...bearPatterns, ...bearPatternsX],
     dust: '#e8e6dd',
     onSpareText: '它带着造物们退进货架深处。临走前，它放下了一只没有眼睛的小熊——像礼物，又像警告。',
     onKillText: '熊群散了一地棉花和纽扣。你听到暗处传来更多咔哒声。',
@@ -1262,7 +1697,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '振动让它躁动起来。还不够。先用强光。';
       } },
     ],
-    patterns: fleshPatterns,
+    patterns: [...fleshPatterns, ...fleshPatternsX],
     dust: '#a8323c',
     onSpareText: '肉潮让开了一条窄路——不，它只是对你失去了兴趣。',
     onKillText: '肉块瘫了下去，冒出一股白烟。更多的还在暗处蠕动。',
@@ -1286,7 +1721,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '你差点踩碎一枚卵。它嘶鸣起来。先拉开距离。';
       } },
     ],
-    patterns: eggPatterns,
+    patterns: [...eggPatterns, ...eggPatternsX],
     dust: '#d8dce0',
     onSpareText: '它把卵拢到身后，退进了礁石缝里。海浪盖过了咯咯声。',
     onKillText: '它瘫成一滩粘液和碎壳。剩下的卵还在……安静地孵化。',
@@ -1311,7 +1746,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
         return '「现在还不到拒绝的时候。」他摆了摆手。';
       } },
     ],
-    patterns: oldmanPatterns,
+    patterns: [...oldmanPatterns, ...oldmanPatternsX],
     noKill: true,
     dust: '#9aa3ab',
     onSpareText: '他收起骨牌，站起身。「谢谢你，」他说，「你是第一个不害怕输的人。」他向东走去——你祈祷东边没有活人。',
@@ -1334,7 +1769,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
       { name: '保持静止', id: 'still', run: () => '你停在原地。对它来说，你连开胃菜都算不上。' },
       { name: '指向海面', id: 'sea', run: () => '你朝海的方向偏了偏头。远处 GOC 舰队正在逼近。它注意到了。' },
     ],
-    patterns: p682Patterns,
+    patterns: [...p682Patterns, ...p682PatternsX],
     noKill: true,
     dust: '#4a7d3a',
     onSpareText: '',

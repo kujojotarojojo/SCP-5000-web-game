@@ -1,7 +1,8 @@
 /* 精灵数据校验：静态解析 sprites.ts，检查每个 const 块内行宽一致性 */
 import * as fs from 'fs';
 
-const src = fs.readFileSync('src/game/sprites.ts', 'utf8');
+const src = fs.readFileSync('src/game/sprites.ts', 'utf8')
+  + fs.readFileSync('src/game/battle_art.ts', 'utf8');
 const re = /const ([A-Z0-9_]+) = \[([\s\S]*?)\];/g;
 let m: RegExpExecArray | null;
 let bad = 0;
