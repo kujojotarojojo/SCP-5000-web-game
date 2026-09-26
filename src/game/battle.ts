@@ -4,7 +4,7 @@
  * ============================================================ */
 
 import {
-  Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText,
+  Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText, gameSpeed,
   clamp, sfxDeny, sfxMenu, Particles, Rings, rng, changeSanity, drawPanel, drawCRT, drawRule,
   curDiff, isStory, playerName, changeHp,
 } from './core';
@@ -135,6 +135,7 @@ export class BattleScene implements Scene {
   update(dt: number) {
     this.pt += dt;
     this.tAll += dt;
+    // 开发者倍速下的灵魂无敌帧不受加速影响（保持手感一致）
     // 命中停顿（全局冻结，营造打击感）
     if (this.hitstop > 0) {
       this.hitstop -= dt;
@@ -1048,6 +1049,15 @@ export class BattleScene implements Scene {
               this.bullets.splice(i, 1);
               continue;
             }
+          }
+          // 开发者无敌：金色免疫粒子 + 弹丸湮灭，不掉血不掉精神
+          if (G.flags.devInvincible) {
+            this.soulInv = 0.3;
+            this.particles.spawn(b.x, b.y, 9, '#ffd93d', 90, 2, 0.4);
+            this.rings.spawn(this.soul.x, this.soul.y, '#ffd93d', 26, 0.35);
+            sfx('menu');
+            this.bullets.splice(i, 1);
+            continue;
           }
           // 行动削弱：高情绪值敌人的弹幕锋芒被钝化（每3点情绪-1，最低-3）
           const weak = Math.min(3, Math.floor((this.patternEnemy?.mood || 0) / 3));
@@ -2370,6 +2380,16 @@ export class BattleScene implements Scene {
     g.strokeRect(chipX + 0.5, y + 1.5, chipW - 1, 19);
     this.drawHeartShape(g, chipX + 13, y + 11, info.color, info.hi);
     drawText(g, `${info.name} · ${info.code}`, chipX + 26, y + 5, info.color, 11, true);
+    // 开发者角标（倍速 / 无敌）
+    if (G.flags.devInvincible || gameSpeed() !== 1) {
+      const pulse = 0.7 + Math.sin(this.tAll * 4) * 0.3;
+      g.globalAlpha = pulse;
+      drawText(g, '∞', chipX - 16, y + 5, PAL.yellow, 12, true);
+      g.globalAlpha = 1;
+      if (gameSpeed() !== 1) {
+        drawText(g, `≫×${gameSpeed()}`, chipX - 60, y + 5, PAL.suit, 11, true);
+      }
+    }
 
     // 四大按钮
     const labels = ['战斗', '行动', '物品', '仁慈'];

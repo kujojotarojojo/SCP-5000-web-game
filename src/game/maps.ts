@@ -64,7 +64,85 @@ const PROP_OVERLAYS: PropOverlay[] = [
   { map: 's06_corridor', char: '&', entry: { tile: 'metal', prop: 'p_steam_0' }, cells: [[22, 4], [32, 5]] },
 ];
 
-for (const ov of PROP_OVERLAYS) {
+/* ============================================================
+ * 室内装饰放置表（房屋丰富化轮）
+ * 家具按室内功能分区摆放（卧房/厨房/店铺/办公），落点已逐一核对：
+ * 不占剧情路线格（STORY_ROUTES）· 不挡 MTF 巡逻线 · 不堵门与触发区。
+ * 每图选用该图行数据中从未出现的字符，避免误激活其它格子。
+ * ============================================================ */
+
+const INDOOR_OVERLAYS: PropOverlay[] = [
+  /* ---- 绿水镇 · 西楼（杂货店）：货架 + 柜台 + 挂钟 + 盆栽 ---- */
+  { map: 'greenwater', char: '&', entry: { tile: 'dirt', prop: 'p_bookshelf', solid: true }, cells: [[5, 3]] },
+  { map: 'greenwater', char: '!', entry: { tile: 'dirt', prop: 'p_desk', solid: true }, cells: [[5, 5]] },
+  { map: 'greenwater', char: '~', entry: { tile: 'dirt', prop: 'p_plant', solid: true }, cells: [[10, 3]] },
+  { map: 'greenwater', char: '?', entry: { tile: 'dirt', prop: 'p_boxed', solid: true }, cells: [[10, 5]] },
+  { map: 'greenwater', char: 'j', entry: { tile: 'dirt', prop: 'p_clock' }, cells: [[7, 3]] },
+  { map: 'greenwater', char: 'z', entry: { tile: 'dirt', prop: 'p_rug' }, cells: [[8, 4]] },
+  /* ---- 绿水镇 · 中楼（警卫队旧址）：行军床 + 器材架 + 布告板 + 暖气 ---- */
+  { map: 'greenwater', char: '%', entry: { tile: 'dirt', prop: 'p_mattress', solid: true }, cells: [[15, 3]] },
+  { map: 'greenwater', char: '*', entry: { tile: 'dirt', prop: 'p_rackind', solid: true }, cells: [[20, 3]] },
+  { map: 'greenwater', char: ':', entry: { tile: 'dirt', prop: 'p_heater', solid: true }, cells: [[20, 5]] },
+  { map: 'greenwater', char: 'E', entry: { tile: 'dirt', prop: 'p_board' }, cells: [[15, 5]] },
+  { map: 'greenwater', char: 'y', entry: { tile: 'dirt', prop: 'p_paint' }, cells: [[17, 3]] },
+  /* ---- 绿水镇 · 东楼（民居）：衣柜 + 床垫 + 厨房 + 餐椅 + 落地灯 ---- */
+  { map: 'greenwater', char: '=', entry: { tile: 'dirt', prop: 'p_wardrobe', solid: true }, cells: [[25, 3]] },
+  { map: 'greenwater', char: '(', entry: { tile: 'dirt', prop: 'p_stove', solid: true }, cells: [[25, 5]] },
+  { map: 'greenwater', char: ')', entry: { tile: 'dirt', prop: 'p_sink', solid: true }, cells: [[26, 5]] },
+  { map: 'greenwater', char: ';', entry: { tile: 'dirt', prop: 'p_chair', solid: true }, cells: [[28, 4]] },
+  { map: 'greenwater', char: '@', entry: { tile: 'dirt', prop: 'p_floorlamp', solid: true }, cells: [[30, 5]] },
+  { map: 'greenwater', char: 'W', entry: { tile: 'dirt', prop: 'p_window' }, cells: [[29, 5]] },
+  /* ---- 安全屋：书架 + 碗柜 + 地毯 + 挂画 + 餐椅 + 暖气 + 落地灯 ---- */
+  { map: 'safehouse', char: '&', entry: { tile: 'plank', prop: 'p_bookshelf', solid: true }, cells: [[2, 1]] },
+  { map: 'safehouse', char: '%', entry: { tile: 'plank', prop: 'p_cabinet', solid: true }, cells: [[13, 1]] },
+  { map: 'safehouse', char: '*', entry: { tile: 'plank', prop: 'p_plant', solid: true }, cells: [[13, 2]] },
+  { map: 'safehouse', char: '(', entry: { tile: 'plank', prop: 'p_chair', solid: true }, cells: [[8, 6]] },
+  { map: 'safehouse', char: ')', entry: { tile: 'plank', prop: 'p_heater', solid: true }, cells: [[13, 7]] },
+  { map: 'safehouse', char: '=', entry: { tile: 'plank', prop: 'p_floorlamp', solid: true }, cells: [[1, 8]] },
+  { map: 'safehouse', char: '~', entry: { tile: 'plank', prop: 'p_clock' }, cells: [[9, 1]] },
+  { map: 'safehouse', char: ':', entry: { tile: 'plank', prop: 'p_rug' }, cells: [[9, 3]] },
+  { map: 'safehouse', char: ';', entry: { tile: 'plank', prop: 'p_paint' }, cells: [[2, 3]] },
+  { map: 'safehouse', char: '@', entry: { tile: 'plank', prop: 'p_window' }, cells: [[14, 3]] },
+  /* ---- 员工餐厅：吧台盆栽 + 挂钟 + 软木板 + 窗边餐椅 + 厨房灶台/水槽 ---- */
+  { map: 's06_cafe', char: '&', entry: { tile: 'cafeFloor', prop: 'p_plant', solid: true }, cells: [[2, 1], [21, 1]] },
+  { map: 's06_cafe', char: '%', entry: { tile: 'cafeFloor', prop: 'p_cabinet', solid: true }, cells: [[22, 1]] },
+  { map: 's06_cafe', char: '*', entry: { tile: 'cafeFloor', prop: 'p_chair', solid: true }, cells: [[7, 5], [15, 5], [21, 5]] },
+  { map: 's06_cafe', char: '=', entry: { tile: 'cafeFloor', prop: 'p_board', solid: true }, cells: [[22, 2]] },
+  { map: 's06_cafe', char: '?', entry: { tile: 'cafeFloor', prop: 'p_boxed', solid: true }, cells: [[18, 1]] },
+  { map: 's06_cafe', char: '~', entry: { tile: 'cafeFloor', prop: 'p_clock' }, cells: [[11, 1]] },
+  { map: 's06_cafe', char: ':', entry: { tile: 'cafeFloor', prop: 'p_paint' }, cells: [[1, 5], [22, 8]] },
+  { map: 's06_cafe', char: '(', entry: { tile: 'kitchen', prop: 'p_stove', solid: true }, cells: [[4, 10]] },
+  { map: 's06_cafe', char: ')', entry: { tile: 'kitchen', prop: 'p_sink', solid: true }, cells: [[5, 10]] },
+  /* ---- 原型机库房 B-7：金属器材架 + 纸箱 + 布告板 ---- */
+  { map: 's06_locker', char: '&', entry: { tile: 'metal', prop: 'p_rackind', solid: true }, cells: [[2, 2], [2, 8]] },
+  { map: 's06_locker', char: '%', entry: { tile: 'metal', prop: 'p_boxed', solid: true }, cells: [[16, 2], [14, 10]] },
+  { map: 's06_locker', char: '*', entry: { tile: 'metal', prop: 'p_board', solid: true }, cells: [[17, 8]] },
+  { map: 's06_locker', char: '~', entry: { tile: 'metal', prop: 'p_clock' }, cells: [[1, 5]] },
+  { map: 's06_locker', char: ':', entry: { tile: 'metal', prop: 'p_paint' }, cells: [[6, 8]] },
+  /* ---- Site-19 数据库：办公桌椅 + 软木板 + 纸箱 + 盆栽 ---- */
+  { map: 's19_data', char: '(', entry: { tile: 'grate', prop: 'p_desk', solid: true }, cells: [[2, 2]] },
+  { map: 's19_data', char: ')', entry: { tile: 'grate', prop: 'p_chair', solid: true }, cells: [[1, 2]] },
+  { map: 's19_data', char: '*', entry: { tile: 'grate', prop: 'p_board', solid: true }, cells: [[1, 4]] },
+  { map: 's19_data', char: '%', entry: { tile: 'grate', prop: 'p_boxed', solid: true }, cells: [[9, 8]] },
+  { map: 's19_data', char: '~', entry: { tile: 'grate', prop: 'p_clock' }, cells: [[12, 2]] },
+  { map: 's19_data', char: 'z', entry: { tile: 'grate', prop: 'p_plant', solid: true }, cells: [[14, 8]] },
+  /* ---- Site-19 中央大厅：挂钟 + 纸箱 + 角落盆栽 ---- */
+  { map: 's19_hall', char: '~', entry: { tile: 'labFloor', prop: 'p_clock' }, cells: [[20, 1]] },
+  { map: 's19_hall', char: '%', entry: { tile: 'labFloor', prop: 'p_boxed', solid: true }, cells: [[24, 10]] },
+  { map: 's19_hall', char: 'z', entry: { tile: 'labFloor', prop: 'p_plant', solid: true }, cells: [[38, 7]] },
+  /* ---- 死城 · 珠宝店（少女所在）：玻璃展柜 + 地毯 + 挂画 + 盆栽 ---- */
+  { map: 'jrn_city', char: 'W', entry: { tile: 'dirt', prop: 'p_cabinet', solid: true }, cells: [[10, 3], [10, 4]] },
+  { map: 'jrn_city', char: 'j', entry: { tile: 'dirt', prop: 'p_plant', solid: true }, cells: [[11, 6]] },
+  { map: 'jrn_city', char: 'z', entry: { tile: 'dirt', prop: 'p_rug' }, cells: [[8, 6]] },
+  { map: 'jrn_city', char: 'y', entry: { tile: 'dirt', prop: 'p_paint' }, cells: [[6, 3]] },
+  { map: 'jrn_city', char: 'E', entry: { tile: 'dirt', prop: 'p_window' }, cells: [[6, 6]] },
+  /* ---- 大卖场：入口挂钟 + 库存纸箱 + 盆栽 ---- */
+  { map: 'jrn_market', char: '~', entry: { tile: 'sidewalk', prop: 'p_clock' }, cells: [[2, 2]] },
+  { map: 'jrn_market', char: '%', entry: { tile: 'sidewalk', prop: 'p_boxed', solid: true }, cells: [[31, 2]] },
+  { map: 'jrn_market', char: 'z', entry: { tile: 'sidewalk', prop: 'p_plant', solid: true }, cells: [[1, 4]] },
+];
+
+for (const ov of [...PROP_OVERLAYS, ...INDOOR_OVERLAYS]) {
   const m = MAPS[ov.map];
   if (!m) continue;
   m.legend[ov.char] = ov.entry;

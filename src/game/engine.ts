@@ -4,7 +4,7 @@
  * ============================================================ */
 
 import {
-  Scene, EngineCtrl, Input, G, setG, resetG, newGame, PAL, W, H, drawText, clamp, rng,
+  Scene, EngineCtrl, Input, G, setG, resetG, newGame, PAL, W, H, drawText, clamp, rng, gameSpeed,
   loadSave, hasAnySave, loadCfg, CFG, readMeta, writeMeta, Meta, saveCfg,
   registerBlip, registerSfxHooks, Timer, drawPanel, drawRule, drawCRT, wrapText,
   DIFFS, curDiff, isStory, playerName, sfxMenu, sfxDeny,
@@ -15,6 +15,7 @@ import { sfx, playMusic, stopMusic, AudioSys } from './audio';
 import { OverworldScene } from './overworld';
 import { MenuScene } from './menu';
 import { DOC_COUNT } from './story';
+import { BossRushScene, rushAllClear } from './bossrush';
 
 /* ============================================================
  * 标题场景
@@ -41,6 +42,7 @@ class TitleScene implements Scene {
     this.opts = [
       { id: 'new', label: G.docs.length > 0 || G.flags.suited ? '新的旅程' : '开始游戏' },
       ...(this.canContinue ? [{ id: 'continue', label: '继续 · 上次的记录' }] : []),
+      { id: 'rush', label: '挑战 · BOSS RUSH' },
       { id: 'help', label: '操作说明' },
     ];
     const n = this.opts.length;
@@ -59,6 +61,8 @@ class TitleScene implements Scene {
           setG(sv);
           this.eng.startGame(null);
         }
+      } else if (o.id === 'rush') {
+        this.eng.push(new BossRushScene(this.eng, 'title'));
       } else if (o.id === 'help') {
         this.eng.push(new HelpScene(this.eng));
       }
@@ -112,6 +116,11 @@ class TitleScene implements Scene {
     else if (meta.endedA) badge = '◆ 结局A · 为什么 ◆';
     else if (meta.endedB) badge = '◆ 结局B · 寂静 ◆';
     if (badge) drawText(g, badge, W / 2 - badge.length * 6.5, 296, PAL.cyan, 13);
+    // BOSS RUSH 全清徽章
+    if (rushAllClear()) {
+      const rb = '◆ 收容协议 · 清缴完成 ◆';
+      drawText(g, rb, W / 2 - rb.length * 6, rushAllClear() && badge ? 314 : 296, PAL.yellow, 11, true);
+    }
 
     // 菜单
     this.opts.forEach((o, i) => {
@@ -811,15 +820,24 @@ export class Engine implements EngineCtrl {
       this.toTitle();
     }
 
-    // 主循环
+    // 主循环（开发者倍速：子步进 ×N，每帧最多 20 子步防卡顿螺旋）
     const loop = (t: number) => {
-      const dt = clamp((t - this.last) / 1000, 0, 0.05);
+      const raw = clamp((t - this.last) / 1000, 0, 0.05);
       this.last = t;
       const top = this.scenes[this.scenes.length - 1];
       if (top) {
         // 首次用户交互激活音频
         if (AudioSys.ensure()) { /* 音频可用 */ }
-        top.update(dt);
+        const speed = gameSpeed();
+        let remain = raw * speed;
+        let guard = 0;
+        while (remain > 0.0001 && guard < 20) {
+          const step = Math.min(remain, 1 / 60);
+          if (guard > 0) Input.silencePressed();   // 后续子步屏蔽单帧按键，防一次 Z 消费多次
+          top.update(step);
+          remain -= step;
+          guard++;
+        }
         this.ctx.clearRect(0, 0, W, H);
         top.draw(this.ctx);
       }
@@ -850,6 +868,11 @@ export class Engine implements EngineCtrl {
   }
 
   toTitle() {
+    // 体验保护：未开启开发者模式时，倍速自动复位（防忘记关闭）
+    if (!G.flags.devMode && CFG.devSpeed !== 1) {
+      CFG.devSpeed = 1;
+      saveCfg();
+    }
     stopMusic();
     playMusic('title');
     this.scenes = [new TitleScene(this, hasAnySave())];

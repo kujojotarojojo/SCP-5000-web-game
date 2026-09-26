@@ -126,6 +126,8 @@ class InputSys {
 
   pressed(k: KeyName): boolean { return this.pressedQ.has(k); }
   released(k: KeyName): boolean { return this.releasedQ.has(k); }
+  /** 倍速子步进：后续子步屏蔽单帧按键（防一次 Z 被消费多次） */
+  silencePressed() { this.pressedQ.clear(); }
   consumeAnyKey(): boolean {
     if (this.anyKeyPressed) { this.anyKeyPressed = false; return true; }
     return false;
@@ -302,8 +304,16 @@ export function addDoc(id: string) {
   if (!G.docs.includes(id)) { G.docs.push(id); G.flags['newdoc_' + id] = true; }
 }
 
-export function changeSanity(d: number) { G.sanity = clamp(G.sanity + d, 0, 100); }
-export function changeHp(d: number) { G.hp = clamp(G.hp + d, 0, G.maxhp); }
+export function changeSanity(d: number) {
+  // 开发者无敌：精神免疫衰减
+  if (G.flags.devInvincible && d < 0) return;
+  G.sanity = clamp(G.sanity + d, 0, 100);
+}
+export function changeHp(d: number) {
+  // 开发者无敌：生命免疫一切伤害
+  if (G.flags.devInvincible && d < 0) return;
+  G.hp = clamp(G.hp + d, 0, G.maxhp);
+}
 
 /* ---------------- 存档 ---------------- */
 
@@ -333,7 +343,7 @@ export function hasAnySave(): boolean {
   try { return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(AUTO_KEY)); } catch { return false; }
 }
 
-export interface Meta { endedA?: boolean; endedB?: boolean; trueEnd?: boolean; }
+export interface Meta { endedA?: boolean; endedB?: boolean; trueEnd?: boolean; devMode?: boolean; }
 export function readMeta(): Meta {
   try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch { return {}; }
 }
@@ -343,8 +353,13 @@ export function writeMeta(m: Meta) {
 
 /* ---------------- 设置 ---------------- */
 
-export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; }
-export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true, weather: true };
+export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; devSpeed?: number; }
+export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true, weather: true, devSpeed: 1 };
+/** 当前游戏倍速（供 HUD 角标与引擎主循环使用） */
+export function gameSpeed(): number {
+  const s = CFG.devSpeed ?? 1;
+  return s > 0 ? s : 1;
+}
 export function loadCfg() {
   try {
     const raw = localStorage.getItem('scp5000_ut_cfg');

@@ -1,0 +1,28 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "1) **右上角标记**：**有**。右上角存在金色的「≫ 游戏倍速 ×2」角标。同时，在左下角的 UI 区域（HP 栏左侧）可以看到红色的心形图标旁带有「∞」符号，表示无敌状态。\n2) **建筑/街道装饰渲染**：**正常**。画面中的墙壁、地板、家具（如柜子、时钟、盆栽）以及路灯等装饰物均完整显示，没有发现缺失的黑块或乱码贴图。\n3) **整体渲染错误**：**无**。画面整体渲染清晰，UI 元素、场景贴图及文字对话框均显示正常，未发现明显的渲染错误。",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 1790405442,
+  "id": "202609261450372bb64388d05341af",
+  "model": "glm-5v-turbo",
+  "object": "chat.completion",
+  "request_id": "202609261450372bb64388d05341af",
+  "usage": {
+    "completion_tokens": 151,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 955,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "total_tokens": 1106
+  }
+}

@@ -1,0 +1,887 @@
+     1→/* ============================================================
+     2→ * SCP-5000：绝对排斥 —— 游戏引擎
+     3→ * 场景栈 / 主循环 / 标题 / 游戏结束 / 双结局 / 制作名单
+     4→ * ============================================================ */
+     5→
+     6→import {
+     7→  Scene, EngineCtrl, Input, G, setG, resetG, newGame, PAL, W, H, drawText, clamp, rng,
+     8→  loadSave, hasAnySave, loadCfg, CFG, readMeta, writeMeta, Meta, saveCfg,
+     9→  registerBlip, registerSfxHooks, Timer, drawPanel, drawRule, drawCRT, wrapText,
+    10→  DIFFS, curDiff, isStory, playerName, sfxMenu, sfxDeny,
+    11→} from './core';
+    12→import { initSprites, SPR, drawSprite } from './sprites';
+    13→import { initTiles } from './tiles';
+    14→import { sfx, playMusic, stopMusic, AudioSys } from './audio';
+    15→import { OverworldScene } from './overworld';
+    16→import { MenuScene } from './menu';
+    17→import { DOC_COUNT } from './story';
+    18→
+    19→/* ============================================================
+    20→ * 标题场景
+    21→ * ============================================================ */
+    22→
+    23→class TitleScene implements Scene {
+    24→  sel = 0;
+    25→  t = 0;
+    26→  opts: { id: string; label: string }[] = [];
+    27→  dust: { x: number; y: number; v: number; s: number }[] = [];
+    28→
+    29→  constructor(private eng: Engine, private canContinue: boolean) {
+    30→    for (let i = 0; i < 40; i++) {
+    31→      this.dust.push({ x: rng() * W, y: rng() * H, v: 6 + rng() * 14, s: rng() < 0.3 ? 2 : 1 });
+    32→    }
+    33→  }
+    34→
+    35→  update(dt: number) {
+    36→    this.t += dt;
+    37→    for (const d of this.dust) {
+    38→      d.y -= d.v * dt;
+    39→      if (d.y < -4) { d.y = H + 4; d.x = rng() * W; }
+    40→    }
+    41→    this.opts = [
+    42→      { id: 'new', label: G.docs.length > 0 || G.flags.suited ? '新的旅程' : '开始游戏' },
+    43→      ...(this.canContinue ? [{ id: 'continue', label: '继续 · 上次的记录' }] : []),
+    44→      { id: 'help', label: '操作说明' },
+    45→    ];
+    46→    const n = this.opts.length;
+    47→    if (Input.pressed('up')) { this.sel = (this.sel + n - 1) % n; sfx('menu'); }
+    48→    if (Input.pressed('down')) { this.sel = (this.sel + 1) % n; sfx('menu'); }
+    49→    if (Input.pressed('confirm')) {
+    50→      sfx('confirm');
+    51→      const o = this.opts[this.sel];
+    52→      if (o.id === 'new') {
+    53→        resetG();
+    54→        // 新流程：命名（彩蛋） → 难度/剧情模式 → 序章
+    55→        this.eng.push(new NameScene(this.eng));
+    56→      } else if (o.id === 'continue') {
+    57→        const sv = loadSave();
+    58→        if (sv) {
+    59→          setG(sv);
+    60→          this.eng.startGame(null);
+    61→        }
+    62→      } else if (o.id === 'help') {
+    63→        this.eng.push(new HelpScene(this.eng));
+    64→      }
+    65→    }
+    66→  }
+    67→
+    68→  draw(g: CanvasRenderingContext2D) {
+    69→    g.fillStyle = '#020304';
+    70→    g.fillRect(0, 0, W, H);
+    71→    // 地平线微光
+    72→    const horizon = g.createLinearGradient(0, H * 0.55, 0, H);
+    73→    horizon.addColorStop(0, 'rgba(216,164,58,0)');
+    74→    horizon.addColorStop(1, 'rgba(216,164,58,0.05)');
+    75→    g.fillStyle = horizon;
+    76→    g.fillRect(0, 0, W, H);
+    77→    // 尘埃
+    78→    for (const d of this.dust) {
+    79→      g.globalAlpha = 0.25;
+    80→      g.fillStyle = PAL.suit;
+    81→      g.fillRect(d.x, d.y, d.s, d.s);
+    82→    }
+    83→    g.globalAlpha = 1;
+    84→
+    85→    // 护具剪影 + 呼吸光晕
+    86→    const breathe = Math.sin(this.t * 1.6);
+    87→    const spr = SPR['wilson_down_0'];
+    88→    if (spr) {
+    89→      const glow = 0.22 + breathe * 0.09;
+    90→      const grd = g.createRadialGradient(W / 2, 230, 8, W / 2, 230, 150);
+    91→      grd.addColorStop(0, `rgba(216,164,58,${0.5 * glow + 0.15})`);
+    92→      grd.addColorStop(1, 'rgba(216,164,58,0)');
+    93→      g.globalAlpha = 1;
+    94→      g.fillStyle = grd;
+    95→      g.fillRect(0, 0, W, H);
+    96→      drawSprite(g, 'wilson_down_0', W / 2, 236 + breathe * 1.5, 0.92);
+    97→    }
+    98→
+    99→    // 标题（双层阴影 + 描边）
+   100→    drawText(g, 'SCP-5000', W / 2 - 104, 62, '#3a2c10', 34, true);
+   101→    drawText(g, 'SCP-5000', W / 2 - 105, 60, PAL.suit, 34, true);
+   102→    drawText(g, '绝 对 排 斥', W / 2 - 87, 108, PAL.ui, 26, true);
+   103→    // 副题装饰线
+   104→    drawRule(g, W / 2 - 150, 146, 118, '#4a3b1c');
+   105→    drawText(g, 'WHY?', W / 2 - 24, 158, '#3a4148', 13);
+   106→    drawRule(g, W / 2 + 32, 146, 118, '#4a3b1c');
+   107→
+   108→    // 通关徽记
+   109→    const meta = readMeta();
+   110→    let badge = '';
+   111→    if (meta.trueEnd) badge = '◆ 真相 · 已抵达 ◆';
+   112→    else if (meta.endedA) badge = '◆ 结局A · 为什么 ◆';
+   113→    else if (meta.endedB) badge = '◆ 结局B · 寂静 ◆';
+   114→    if (badge) drawText(g, badge, W / 2 - badge.length * 6.5, 296, PAL.cyan, 13);
+   115→
+   116→    // 菜单
+   117→    this.opts.forEach((o, i) => {
+   118→      const y = 336 + i * 34;
+   119→      const on = i === this.sel;
+   120→      if (on) {
+   121→        const wBox = o.label.length * 16 + 52;
+   122→        drawPanel(g, W / 2 - wBox / 2, y - 6, wBox, 28, { alpha: 0.4, border: PAL.suit, accent: 'none' });
+   123→        drawText(g, '❤', W / 2 - wBox / 2 + 10, y + 1, PAL.soul, 14);
+   124→      }
+   125→      drawText(g, o.label, W / 2 - o.label.length * 8 + (on ? 8 : 0), y, on ? PAL.yellow : PAL.uiDim, 16, on);
+   126→    });
+   127→
+   128→    drawText(g, '基于 SCP Foundation 世界观 · 原作：Tanhony · CC BY-SA 3.0', 60, H - 38, '#3f4750', 10);
+   129→    drawText(g, '内容预警：暴力 · 存在恐怖 · 灭世叙事', 150, H - 22, '#3f4750', 10);
+   130→    drawCRT(g, this.t);
+   131→  }
+   132→}
+   133→
+   134→/* ---------------- 帮助 ---------------- */
+   135→class HelpScene implements Scene {
+   136→  t = 0;
+   137→  constructor(private eng: Engine) {}
+   138→  update(dt: number) {
+   139→    this.t += dt;
+   140→    if (this.t > 0.3 && (Input.pressed('cancel') || Input.pressed('confirm'))) {
+   141→      sfx('cancel');
+   142→      this.eng.pop();
+   143→    }
+   144→  }
+   145→  draw(g: CanvasRenderingContext2D) {
+   146→    g.fillStyle = '#020304';
+   147→    g.fillRect(0, 0, W, H);
+   148→    drawText(g, '操 作 说 明', W / 2 - 52, 26, PAL.suit, 20, true);
+   149→    drawRule(g, W / 2 - 140, 54, 120, '#4a3b1c');
+   150→    drawText(g, '按 X 返回', W / 2 - 36, H - 24, PAL.uiDim, 12);
+   151→
+   152→    // 按键胶囊
+   153→    const key = (x: number, y: number, label: string) => {
+   154→      const w = Math.max(34, label.length * 8 + 12);
+   155→      g.fillStyle = '#1a2027';
+   156→      g.fillRect(x, y, w, 18);
+   157→      g.strokeStyle = '#3a434d';
+   158→      g.lineWidth = 1;
+   159→      g.strokeRect(x + 0.5, y + 0.5, w - 1, 17);
+   160→      drawText(g, label, x + 6, y + 4, PAL.cyan, 11, true);
+   161→      return w;
+   162→    };
+   163→    const rows: [string[], string][] = [
+   164→      [['方向键', 'WASD'], '移动 · 战斗中移动灵魂'],
+   165→      [['Z', '回车', '空格'], '互动 · 对话 · 确认 · 攻击条停顿'],
+   166→      [['X', 'Esc'], '取消 · 关闭'],
+   167→      [['C', 'Ctrl'], '菜单（状态 / 物品 / 档案 / 系统）'],
+   168→      [['按住 Shift'], '认知过滤（隐身潜行，耗能量）/ 战斗中：排斥冲刺'],
+   169→      [['F'], '全屏切换（画面更大更清楚）'],
+   170→    ];
+   171→    let y = 68;
+   172→    for (const [keys, desc] of rows) {
+   173→      let x = 46;
+   174→      for (const k of keys) x += key(x, y, k) + 6;
+   175→      drawText(g, desc, x + 8, y + 4, PAL.ui, 12);
+   176→      y += 27;
+   177→    }
+   178→    drawRule(g, 46, y + 4, W - 92);
+   179→    const notes: [string, string][] = [
+   180→      ['战斗', '战斗·行动·物品·仁慈。用「行动」化解敌意，名字变黄后即可饶恕。'],
+   181→      ['', '杀与不杀，都会被记住——饶恕会提升「意志」，生命上限随之增长。'],
+   182→      ['意图', '选单阶段会预告敌人下一招与应对提示——看仔细再选。'],
+   183→      ['灵魂协议', '敌人可能劫持你的认知核心（SOUL）——红自由/黄脉冲/蓝跳跃/'],
+   184→      ['', '绿格挡/紫轨道/青静止。你无法自行切换，只能适应。'],
+   185→      ['序章', '没有护具时：没有武器，没有过滤。被看见就是死。'],
+   186→      ['难度', '开局可选简单/普通/困难；简单模式弹幕更疏、驯服更快。'],
+   187→      ['剧情模式', '自动对话/选择/战斗（含自动躲避）。菜单·系统页可随时开关。'],
+   188→      ['插叙', '有些故事不属于威尔逊。轮到别人讲故事时，你自会知道。'],
+   189→      ['存档', '发光的终端（记录点）：全回复 + 存档 + 充满能量。'],
+   190→      ['能量/精神', '认知过滤与冲刺消耗能量；精神过低会产生幻觉。'],
+   191→      ['按键失灵？', '请把输入法切换为英文(EN)，或点击一次游戏画面，'],
+   192→      ['', '或使用页面上的「虚拟按键」。'],
+   193→    ];
+   194→    y += 16;
+   195→    for (const [a, b] of notes) {
+   196→      if (a) drawText(g, a, 46, y, PAL.suit, 12, true);
+   197→      drawText(g, b, 130, y, PAL.ui, 12);
+   198→      y += 21;
+   199→    }
+   200→    drawCRT(g, this.t);
+   201→  }
+   202→}
+   203→
+   204→/* ============================================================
+   205→ * 游戏结束
+   206→ * ============================================================ */
+   207→
+   208→class GameOverScene implements Scene {
+   209→  t = 0;
+   210→  constructor(private eng: Engine) {}
+   211→  update(dt: number) {
+   212→    this.t += dt;
+   213→    if (this.t > 1.2 && Input.pressed('confirm')) {
+   214→      sfx('confirm');
+   215→      const sv = loadSave();
+   216→      if (sv) {
+   217→        setG(sv);
+   218→        this.eng.startGame(null, true);
+   219→      } else {
+   220→        resetG();
+   221→        this.eng.startGame('boot');
+   222→      }
+   223→    }
+   224→    if (this.t > 1.2 && Input.pressed('cancel')) {
+   225→      this.eng.toTitle();
+   226→    }
+   227→  }
+   228→  draw(g: CanvasRenderingContext2D) {
+   229→    g.fillStyle = '#020304';
+   230→    g.fillRect(0, 0, W, H);
+   231→    // 碎裂的心
+   232→    const cx = W / 2, cy = 170;
+   233→    const spr = SPR.heart;
+   234→    if (this.t < 0.7) {
+   235→      g.globalAlpha = clamp(1 - this.t, 0, 1);
+   236→      g.drawImage(spr, cx - spr.width / 2, cy - spr.height / 2);
+   237→      g.globalAlpha = 1;
+   238→    }
+   239→    for (let i = 0; i < 7; i++) {
+   240→      const a = i * 0.9;
+   241→      const d = 24 + Math.min(1, this.t) * 130;
+   242→      g.fillStyle = PAL.soul;
+   243→      const fall = Math.max(0, this.t - 0.5) * 200;
+   244→      g.fillRect(cx + Math.cos(a) * d - 2, cy + Math.sin(a) * d + fall - 2, 5, 5);
+   245→    }
+   246→    drawText(g, '皮特罗·威尔逊', W / 2 - 72, 250, PAL.uiDim, 14);
+   247→    drawText(g, '还不能在这里停下。', W / 2 - 87, 276, PAL.ui, 18, true);
+   248→    drawText(g, '世界还欠你一个答案。', W / 2 - 87, 306, PAL.suit, 14);
+   249→    const diff = curDiff();
+   250→    if (diff !== undefined && G.flags?.difficulty) {
+   251→      drawText(g, `难度：${diff.label}${isStory() ? ' · 剧情模式' : ''}`, W / 2 - 80, 326, PAL.uiDim, 12);
+   252→    }
+   253→    if (this.t > 1.2) {
+   254→      const blink = Math.floor(this.t * 2) % 2 === 0;
+   255→      if (blink) {
+   256→        drawPanel(g, W / 2 - 130, 348, 260, 56, { alpha: 0.55, border: '#2a3038', accent: 'none' });
+   257→        drawText(g, 'Z —— 坚持（读取记录）', W / 2 - 100, 358, PAL.cyan, 14, true);
+   258→        drawText(g, 'X —— 放弃（返回标题）', W / 2 - 100, 384, PAL.uiDim, 12);
+   259→      }
+   260→    }
+   261→    drawCRT(g, this.t);
+   262→  }
+   263→}
+   264→
+   265→/* ============================================================
+   266→ * 结局
+   267→ * ============================================================ */
+   268→
+   269→interface EndLine { text: string; color?: string; big?: boolean; }
+   270→
+   271→class EndingScene implements Scene {
+   272→  t = 0;
+   273→  lines: EndLine[] = [];
+   274→  idx = 0;
+   275→  phase: 'text' | 'credits' | 'done' = 'text';
+   276→  creditsT = 0;
+   277→  isTrue = false;
+   278→
+   279→  constructor(private eng: Engine, private id: 'A' | 'B') {
+   280→    this.isTrue = id === 'A' && G.docs.length >= DOC_COUNT;
+   281→    if (id === 'A') this.buildA();
+   282→    else this.buildB();
+   283→  }
+   284→
+   285→  private buildA() {
+   286→    this.lines = [
+   287→      { text: '白。彻底的白。', color: PAL.ui, big: true },
+   288→      { text: '055 与 579 在坑底相遇。"它存在过"与"它存在过"，相互抵消。' },
+   289→      { text: '你没有听见爆炸。你听见的是静音——整个宇宙的静音。' },
+   290→      { text: '然后，世界像一台重启的终端，一行一行地回来了：' },
+   291→      { text: '2020年1月2日，特外站点-06。电网技师皮特罗·威尔逊在下班路上，忽然被一阵没有来由的悲伤击中。' },
+   292→      { text: '他在更衣室坐了十分钟。然后回家，煮了汤，睡了个好觉。' },
+   293→      { text: '第二天，全世界的人都做了同一个梦：一套黄色的护具，往一个深不见底的坑里跳。' },
+   294→      { text: '没有人记得梦的结尾。', color: PAL.cyan },
+   295→    ];
+   296→    if (this.isTrue) {
+   297→      this.lines.push(
+   298→        { text: '那颗以痛苦为食的东西，连同"它存在过"这个事实，一起被抹掉了。', color: PAL.suit },
+   299→        { text: '蜷缩在心智圈最底层的古老难民，在寂静里，重新舒展开身体。' },
+   300→        { text: '在某个没有毁灭的世界，基金会回收了一套损毁的排斥护具。护具里有一具尸体——不属于任何时间线。' },
+   301→        { text: '他们把它火化了，骨灰撒进大海。' },
+   302→        { text: '没有人记得发生了什么。这大概就是最好的结局。', color: PAL.cyan },
+   303→        { text: '为什么？——因为总得有人走到那一步。仅此而已。', color: PAL.suit, big: true },
+   304→      );
+   305→    } else {
+   306→      this.lines.push(
+   307→        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 21 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
+   308→      );
+   309→    }
+   310→    this.lines.push({ text: '—— 结局 A · 为什么 ——', color: PAL.suit, big: true });
+   311→  }
+   312→
+   313→  private buildB() {
+   314→    this.lines = [
+   315→      { text: '你在坑边坐下。护具的能源读数一点点暗下去。', color: PAL.ui, big: false },
+   316→      { text: '【排斥场：关闭。概念剥离：终止。】欢迎回来，皮特罗·威尔逊。你重新是一个人了。' },
+   317→      { text: '你听见自己的心跳。很响。整个世界只剩下这一种声音。' },
+   318→      { text: '风从坑里吹上来，带着很老很老的、不属于任何星球的气味。' },
+   319→      { text: '那东西会继续吃。但痛苦会在某一刻，彻底结束。' },
+   320→      { text: '你想，这大概就是他们说的仁慈。' },
+   321→      { text: '为什么……', color: PAL.suit, big: true },
+   322→      { text: '—— 结局 B · 寂静 ——', color: PAL.sanity, big: true },
+   323→    ];
+   324→  }
+   325→
+   326→  update(dt: number) {
+   327→    this.t += dt;
+   328→    if (this.phase === 'text') {
+   329→      if (Input.pressed('confirm')) {
+   330→        sfx('confirm');
+   331→        this.idx++;
+   332→        if (this.idx >= this.lines.length) this.toCredits();
+   333→        return;
+   334→      }
+   335→      // 剧情模式：结局文本自动推进
+   336→      if (isStory() && this.t > 4.2) {
+   337→        sfx('confirm');
+   338→        this.idx++;
+   339→        if (this.idx >= this.lines.length) this.toCredits();
+   340→        else this.t = 0;
+   341→      }
+   342→    } else if (this.phase === 'credits') {
+   343→      this.creditsT += dt;
+   344→      if (this.creditsT > 3 && Input.pressed('confirm')) {
+   345→        this.eng.toTitle();
+   346→      }
+   347→    }
+   348→  }
+   349→
+   350→  private toCredits() {
+   351→    this.phase = 'credits';
+   352→    this.creditsT = 0;
+   353→    playMusic(this.id === 'A' ? 'endA' : 'endB');
+   354→    const meta: Meta = readMeta();
+   355→    if (this.id === 'A') meta.endedA = true; else meta.endedB = true;
+   356→    if (this.isTrue) meta.trueEnd = true;
+   357→    writeMeta(meta);
+   358→    G.flags['ended'] = this.id;
+   359→  }
+   360→
+   361→  draw(g: CanvasRenderingContext2D) {
+   362→    const white = this.id === 'A';
+   363→    g.fillStyle = white ? '#06070a' : '#040507';
+   364→    if (this.phase === 'text' && this.t < 1.2) {
+   365→      g.fillStyle = '#ffffff';
+   366→    }
+   367→    g.fillRect(0, 0, W, H);
+   368→
+   369→    if (this.phase === 'text') {
+   370→      // 星尘
+   371→      g.globalAlpha = 0.3;
+   372→      for (let i = 0; i < 60; i++) {
+   373→        const a = i * 137.5;
+   374→        const x = (i * 97 + Math.sin(this.t + i) * 3) % W;
+   375→        const y = (i * 61 + a) % H;
+   376→        g.fillStyle = i % 5 === 0 ? PAL.suit : '#39424d';
+   377→        g.fillRect(x, y, 1, 1);
+   378→      }
+   379→      g.globalAlpha = 1;
+   380→
+   381→      const ln = this.lines[Math.min(this.idx, this.lines.length - 1)];
+   382→      const fade = clamp(this.t * 2, 0, 1);
+   383→      g.globalAlpha = fade;
+   384→      if (ln.big) {
+   385→        drawText(g, ln.text, W / 2 - ln.text.length * 11, 220, ln.color || PAL.ui, 22, true);
+   386→      } else {
+   387→        const shown = ln.text;
+   388→        const maxChars = 34;
+   389→        const chunks: string[] = [];
+   390→        for (let i = 0; i < shown.length; i += maxChars) chunks.push(shown.slice(i, i + maxChars));
+   391→        let y = 200;
+   392→        for (const c of chunks) {
+   393→          drawText(g, c, W / 2 - c.length * 7.5, y, ln.color || PAL.ui, 15);
+   394→          y += 24;
+   395→        }
+   396→      }
+   397→      g.globalAlpha = 1;
+   398→      if (Math.floor(this.t * 2) % 2 === 0 && this.t > 0.8) {
+   399→        drawText(g, '▼', W - 40, H - 36, PAL.uiDim, 12);
+   400→      }
+   401→      drawText(g, `${this.idx + 1} / ${this.lines.length}`, 20, H - 30, '#2e353d', 10);
+   402→    } else {
+   403→      // 制作名单
+   404→      g.fillStyle = '#020304';
+   405→      g.fillRect(0, 0, W, H);
+   406→      const credits: [string, string][] = [
+   407→        ['', ''],
+   408→        ['SCP-5000 · 绝对排斥', ''],
+   409→        ['—— 为什么？ ——', ''],
+   410→        ['', ''],
+   411→        ['原案与世界观', 'SCP-5000 by Tanhony'],
+   412→        ['改编', '叙事生存 RPG · 传说之下式战斗'],
+   413→        ['', ''],
+   414→        ['程序 / 像素 / 音乐', '程序化生成（无外部素材）'],
+   415→        ['引擎', 'Canvas 2D · WebAudio 芯片合成器 v2'],
+   416→        ['', ''],
+   417→        ['皮特罗·威尔逊', '一个不存在的人'],
+   418→        ['以及屏幕前的你', '替他看看那个天空'],
+   419→        ['', ''],
+   420→        ['本作基于 SCP Foundation 世界观', '遵守 CC BY-SA 3.0 协议'],
+   421→        ['scp-wiki.net · scp-wiki.wikidot.com', ''],
+   422→        ['', ''],
+   423→        ['', '感谢游玩。'],
+   424→        ['', ''],
+   425→      ];
+   426→      const scroll = this.creditsT * 34;
+   427→      let y = H - scroll + 40;
+   428→      g.save();
+   429→      g.beginPath();
+   430→      g.rect(0, 0, W, H);
+   431→      g.clip();
+   432→      for (const [a, b] of credits) {
+   433→        if (a) drawText(g, a, W / 2 - a.length * 8, y, a.includes('SCP') || a.includes('感谢') ? PAL.suit : PAL.ui, 16, true);
+   434→        if (b) drawText(g, b, W / 2 - b.length * 5.5, y + 24, PAL.uiDim, 11);
+   435→        y += 52;
+   436→      }
+   437→      g.restore();
+   438→      if (this.creditsT > 3 && Math.floor(this.t * 2) % 2 === 0) {
+   439→        drawText(g, '按 Z 返回标题', W / 2 - 48, H - 30, PAL.uiDim, 12);
+   440→      }
+   441→      if (this.isTrue) {
+   442→        drawText(g, '◆ 真相档案「为什么」已解锁 ◆', W / 2 - 110, 30, PAL.cyan, 12, true);
+   443→      }
+   444→    }
+   445→    drawCRT(g, this.t);
+   446→  }
+   447→}
+   448→
+   449→/* ============================================================
+   450→ * 命名画面（Undertale 式 · 输入特定名字触发彩蛋）
+   451→ * ============================================================ */
+   452→
+   453→interface NameEgg { keys: string[]; type: 'deny' | 'warn' | 'flavor'; text: string; }
+   454→
+   455→const NAME_EGGS: NameEgg[] = [
+   456→  { keys: ['579'], type: 'deny', text: '【数据删除】这个名字无法被注册。请重新输入。' },
+   457→  { keys: ['O5', 'o5'], type: 'deny', text: 'O5 议会不会批准你的注册。换一个。' },
+   458→  { keys: ['普纽玛', 'PNEUMA', 'pneuma'], type: 'warn', text: '这个名字会引来注视。真的要用吗？' },
+   459→  { keys: ['055'], type: 'flavor', text: '你输入了什么？……算了，反正也没有人能记住它。就用这个吧。（还是说，你刚才输入的是别的什么？）' },
+   460→  { keys: ['皮特罗', '威尔逊', 'PIETRO', 'WILSON', 'pietro', 'wilson'], type: 'flavor', text: '……这就是你的名字。别弄丢了。' },
+   461→  { keys: ['Tanhony', 'tanhony'], type: 'flavor', text: '原作者的名字。她会同意你这么做的。' },
+   462→  { keys: ['为什么', 'WHY', 'why', 'Why'], type: 'flavor', text: '……这个问题值得用一整场旅途来回答。带上它。' },
+   463→  { keys: ['Frisk', 'Chara', '查拉', 'Kris', 'frisk', 'chara'], type: 'flavor', text: '那会是另一个完全不同的故事。但护具不挑人。' },
+   464→  { keys: ['Sans', 'Papyrus', '帕派瑞斯', '安黛因', 'Undyne', 'sans'], type: 'flavor', text: '在这个宇宙，他们只是档案里的编号。' },
+   465→  { keys: ['Gears', '吉尔斯', 'gears'], type: 'flavor', text: '他辞职了。在他知道答案之前。' },
+   466→  { keys: ['682'], type: 'flavor', text: '它会把这个当成侮辱，然后记住一万年。' },
+   467→  { keys: ['玛丽亚', 'Maria', 'maria'], type: 'flavor', text: '她已经讲完了她的故事。现在轮到你了。' },
+   468→  { keys: ['Zeta', 'Sigma', 'zeta', 'sigma'], type: 'flavor', text: '这支部队不再接受注册。' },
+   469→  { keys: ['096'], type: 'flavor', text: '别看它的脸。' },
+   470→  { keys: ['5000', 'SCP-5000'], type: 'flavor', text: '就是你正穿着的东西。' },
+   471→  { keys: ['1437'], type: 'flavor', text: '井还在。井一直都在。' },
+   472→];
+   473→
+   474→const NAME_GRID_ZH = [
+   475→  '皮特罗威尔逊为什么名代号',
+   476→  '你我他她它谁哪呀吗啊哦哈',
+   477→  '怪奇暗夜星辰黎晓风雨雪月',
+   478→  '炎冰光电磁核灵幻梦醒灭生',
+   479→  '有意志勇士心灵魂枪盾甲石',
+   480→  '火水金木土空真善爱恨生死',
+   481→];
+   482→const NAME_GRID_EN = [
+   483→  'ABCDEFGHI',
+   484→  'JKLMNOPQR',
+   485→  'STUVWXYZ',
+   486→];
+   487→const NAME_GRID_NUM = [
+   488→  '0123456789?!',
+   489→  '.-+~♥★',
+   490→];
+   491→
+   492→class NameScene implements Scene {
+   493→  t = 0;
+   494→  page: 0 | 1 | 2 = 0;           // 0中文 1英文 2数字
+   495→  gx = 0; gy = 0;
+   496→  name = '';
+   497→  /* 子阶段：grid 输入 / egg 彩蛋 / warn 二次确认 / final 最终确认 / deny 拒绝 */
+   498→  sub: 'grid' | 'egg' | 'warn' | 'final' | 'deny' = 'grid';
+   499→  eggText = '';
+   500→  pendingEgg: NameEgg | null = null;
+   501→  eggT = 0;
+   502→
+   503→  constructor(private eng: Engine) {}
+   504→
+   505→  private grid(): string[] {
+   506→    return this.page === 0 ? NAME_GRID_ZH : this.page === 1 ? NAME_GRID_EN : NAME_GRID_NUM;
+   507→  }
+   508→
+   509→  update(dt: number) {
+   510→    this.t += dt;
+   511→    this.eggT += dt;
+   512→
+   513→    if (this.sub === 'grid') {
+   514→      const rows = this.grid();
+   515→      const cols = rows[0].length;
+   516→      if (Input.pressed('up')) { this.gy = (this.gy + rows.length - 1) % rows.length; sfxMenu(); }
+   517→      if (Input.pressed('down')) { this.gy = (this.gy + 1) % rows.length; sfxMenu(); }
+   518→      if (Input.pressed('left')) { this.gx = (this.gx + cols - 1) % cols; sfxMenu(); }
+   519→      if (Input.pressed('right')) { this.gx = (this.gx + 1) % cols; sfxMenu(); }
+   520→      if (Input.pressed('cancel')) { this.name = this.name.slice(0, -1); sfx('cancel'); }
+   521→      if (Input.pressed('menu')) { this.page = ((this.page + 1) % 3) as 0 | 1 | 2; this.gx = 0; this.gy = 0; sfx('menu'); }
+   522→      if (Input.pressed('confirm')) {
+   523→        const ch = rows[this.gy][this.gx];
+   524→        if (this.name.length < 8) { this.name += ch; sfx('blip'); }
+   525→        else sfxDeny();
+   526→      }
+   527→      if (Input.pressed('filter')) this.tryConfirm();
+   528→    } else {
+   529→      const shown = Math.min(this.eggText.length, Math.floor(this.eggT * 34));
+   530→      if (shown >= this.eggText.length && Input.pressed('confirm')) {
+   531→        sfx('confirm');
+   532→        if (this.sub === 'deny') { this.sub = 'grid'; this.eggT = 0; return; }
+   533→        if (this.sub === 'egg' || this.sub === 'warn') { this.sub = 'final'; this.eggT = 0; this.eggText = `「${this.name}」。就用这个名字吗？`; return; }
+   534→        if (this.sub === 'final') {
+   535→          G.flags.playerName = this.name;
+   536→          this.eng.push(new DifficultyScene(this.eng));
+   537→          return;
+   538→        }
+   539→      }
+   540→      if (Input.pressed('cancel') && this.sub !== 'deny') {
+   541→        this.sub = 'grid'; this.eggT = 0; sfx('cancel');
+   542→      }
+   543→    }
+   544→  }
+   545→
+   546→  private tryConfirm() {
+   547→    if (!this.name) {
+   548→      this.eggText = '护具需要一个名字。哪怕不是你的。';
+   549→      this.sub = 'deny'; this.eggT = 0;
+   550→      sfxDeny();
+   551→      return;
+   552→    }
+   553→    const egg = NAME_EGGS.find((e) => e.keys.includes(this.name));
+   554→    if (egg) {
+   555→      this.pendingEgg = egg;
+   556→      this.eggText = egg.text;
+   557→      this.sub = egg.type === 'deny' ? 'deny' : (egg.type === 'warn' ? 'warn' : 'egg');
+   558→      this.eggT = 0;
+   559→      if (egg.type === 'deny') sfxDeny();
+   560→      else sfx('save');
+   561→    } else {
+   562→      this.eggText = `「${this.name}」。就用这个名字吗？`;
+   563→      this.sub = 'final'; this.eggT = 0;
+   564→      sfx('confirm');
+   565→    }
+   566→  }
+   567→
+   568→  draw(g: CanvasRenderingContext2D) {
+   569→    g.fillStyle = '#020304';
+   570→    g.fillRect(0, 0, W, H);
+   571→    const breathe = Math.sin(this.t * 1.6);
+   572→    const grd = g.createRadialGradient(W / 2, 120, 8, W / 2, 120, 190);
+   573→    grd.addColorStop(0, `rgba(216,164,58,${0.16 + breathe * 0.05})`);
+   574→    grd.addColorStop(1, 'rgba(216,164,58,0)');
+   575→    g.fillStyle = grd;
+   576→    g.fillRect(0, 0, W, H);
+   577→
+   578→    drawText(g, '护具首次启动', W / 2 - 84, 26, PAL.suit, 22, true);
+   579→    drawText(g, 'SCP-5000 · 绝对排斥护具 · 使用者注册', W / 2 - 168, 58, PAL.uiDim, 12);
+   580→    drawRule(g, W / 2 - 190, 80, 380, '#4a3b1c');
+   581→
+   582→    if (this.sub === 'grid') {
+   583→      // 名字显示框
+   584→      drawPanel(g, W / 2 - 170, 96, 340, 46, { border: PAL.suit });
+   585→      const nm = this.name || '_';
+   586→      drawText(g, nm, W / 2 - nm.length * 9, 110, this.name ? PAL.yellow : PAL.uiDim, 20, true);
+   587→      drawText(g, `${this.name.length}/8`, W / 2 + 140, 116, PAL.uiDim, 10);
+   588→
+   589→      // 字母网格
+   590→      const rows = this.grid();
+   591→      const cols = rows[0].length;
+   592→      const cw = 46, chh = 32;
+   593→      const gx0 = W / 2 - (cols * cw) / 2 + cw / 2;
+   594→      const gy0 = 160;
+   595→      const pageName = ['中文', 'ABC', '数字'][this.page];
+   596→      drawText(g, `C 换页 · 当前：${pageName}`, W / 2 - 70, 148, PAL.uiDim, 11);
+   597→      rows.forEach((row, y) => {
+   598→        for (let x = 0; x < row.length; x++) {
+   599→          const cx = gx0 + x * cw;
+   600→          const cy = gy0 + y * chh + chh / 2;
+   601→          const on = x === this.gx && y === this.gy;
+   602→          if (on) {
+   603→            g.fillStyle = 'rgba(216,164,58,0.22)';
+   604→            g.fillRect(cx - 20, cy - 13, 40, 26);
+   605→            g.strokeStyle = PAL.suit;
+   606→            g.strokeRect(cx - 20.5, cy - 13.5, 41, 27);
+   607→            drawText(g, '❤', cx - 5, cy - 20, PAL.soul, 12);
+   608→          }
+   609→          drawText(g, row[x], cx - 8, cy - 9, on ? PAL.yellow : PAL.ui, 17, on);
+   610→        }
+   611→      });
+   612→      // 功能提示行
+   613→      const fy = gy0 + rows.length * chh + 14;
+   614→      const tips: [string, string][] = [
+   615→        ['Z', '输入'], ['X', '退格'], ['C', '换页'], ['Shift', '决定'],
+   616→      ];
+   617→      let tx = W / 2 - 190;
+   618→      for (const [k, v] of tips) {
+   619→        g.fillStyle = '#1a2027';
+   620→        g.fillRect(tx, fy, 26, 18);
+   621→        g.strokeStyle = '#3a434d';
+   622→        g.strokeRect(tx + 0.5, fy + 0.5, 25, 17);
+   623→        drawText(g, k, tx + 5, fy + 3, PAL.cyan, 11, true);
+   624→        drawText(g, v, tx + 30, fy + 4, PAL.uiDim, 11);
+   625→        tx += 100;
+   626→      }
+   627→      drawText(g, '（试试输入一些"特别的名字"——护具会有反应的）', W / 2 - 190, fy + 30, '#3f4750', 11);
+   628→    } else {
+   629→      // 彩蛋/确认文本
+   630→      drawPanel(g, W / 2 - 240, 170, 480, 120, { border: PAL.suit, accent: PAL.suit });
+   631→      const shown = this.eggText.slice(0, Math.min(this.eggText.length, Math.floor(this.eggT * 34)));
+   632→      const lines = wrapText(shown, 440, 15);
+   633→      let ty = 190;
+   634→      for (const ln of lines.slice(0, 4)) {
+   635→        drawText(g, ln, W / 2 - 220, ty, PAL.ui, 15);
+   636→        ty += 22;
+   637→      }
+   638→      if (Math.min(this.eggText.length, Math.floor(this.eggT * 34)) >= this.eggText.length) {
+   639→        if (Math.floor(this.t * 2) % 2 === 0) {
+   640→          const label = this.sub === 'deny' ? 'Z —— 重新输入'
+   641→            : this.sub === 'final' ? 'Z —— 就用这个名字 / X —— 返回修改'
+   642→            : 'Z —— 继续 / X —— 返回修改';
+   643→          drawText(g, label, W / 2 - label.length * 6.5, 264, PAL.cyan, 12, true);
+   644→        }
+   645→      }
+   646→    }
+   647→    drawCRT(g, this.t);
+   648→  }
+   649→}
+   650→
+   651→/* ============================================================
+   652→ * 难度 & 剧情模式选择
+   653→ * ============================================================ */
+   654→
+   655→class DifficultyScene implements Scene {
+   656→  t = 0;
+   657→  sel = 1;                        // 默认普通
+   658→  storyOn = false;
+   659→  order: string[] = ['easy', 'normal', 'hard'];
+   660→
+   661→  constructor(private eng: Engine) {}
+   662→
+   663→  update(dt: number) {
+   664→    this.t += dt;
+   665→    const n = this.order.length + 1;   // + 剧情模式行
+   666→    if (Input.pressed('up')) { this.sel = (this.sel + n - 1) % n; sfxMenu(); }
+   667→    if (Input.pressed('down')) { this.sel = (this.sel + 1) % n; sfxMenu(); }
+   668→    if (this.sel === this.order.length && (Input.pressed('left') || Input.pressed('right'))) {
+   669→      this.storyOn = !this.storyOn;
+   670→      sfx('confirm');
+   671→    }
+   672→    if (Input.pressed('cancel')) {
+   673→      sfx('cancel');
+   674→      this.eng.pop();
+   675→      return;
+   676→    }
+   677→    if (Input.pressed('confirm')) {
+   678→      if (this.sel === this.order.length) {
+   679→        this.storyOn = !this.storyOn;
+   680→        sfx('confirm');
+   681→        return;
+   682→      }
+   683→      sfx('save');
+   684→      const diff = this.order[this.sel];
+   685→      G.flags.difficulty = diff;
+   686→      G.flags.storyMode = this.storyOn;
+   687→      const bonus = DIFFS[diff].hpBonus;
+   688→      if (bonus) {
+   689→        G.maxhp = Math.max(6, G.maxhp + bonus);
+   690→        G.hp = G.maxhp;
+   691→      }
+   692→      this.eng.startGame('boot');
+   693→    }
+   694→  }
+   695→
+   696→  draw(g: CanvasRenderingContext2D) {
+   697→    g.fillStyle = '#020304';
+   698→    g.fillRect(0, 0, W, H);
+   699→    const breathe = Math.sin(this.t * 1.6);
+   700→    const grd = g.createRadialGradient(W / 2, 130, 8, W / 2, 130, 200);
+   701→    grd.addColorStop(0, `rgba(88,214,200,${0.08 + breathe * 0.03})`);
+   702→    grd.addColorStop(1, 'rgba(88,214,200,0)');
+   703→    g.fillStyle = grd;
+   704→    g.fillRect(0, 0, W, H);
+   705→
+   706→    drawText(g, '旅途设定', W / 2 - 56, 32, PAL.suit, 22, true);
+   707→    drawText(g, `使用者：${(G.flags.playerName as string) || '？？？'}`, W / 2 - 90, 66, PAL.uiDim, 12);
+   708→    drawRule(g, W / 2 - 190, 88, 380, '#4a3b1c');
+   709→
+   710→    const rows = this.order.map((k) => DIFFS[k]);
+   711→    let y = 106;
+   712→    rows.forEach((d, i) => {
+   713→      const on = this.sel === i;
+   714→      const wBox = 470;
+   715→      const bx = W / 2 - wBox / 2;
+   716→      if (on) {
+   717→        drawPanel(g, bx, y, wBox, 62, { alpha: 0.9, border: PAL.suit, accent: PAL.suit });
+   718→        drawText(g, '❤', bx + 12, y + 6, PAL.soul, 14);
+   719→      } else {
+   720→        g.globalAlpha = 0.6;
+   721→        drawPanel(g, bx, y, wBox, 62, { alpha: 0.5, border: '#2a3038', accent: 'none' });
+   722→        g.globalAlpha = 1;
+   723→      }
+   724→      drawText(g, d.label, bx + 34, y + 10, on ? PAL.yellow : PAL.ui, 17, on);
+   725→      const lines = wrapText(d.desc, 400, 11);
+   726→      drawText(g, lines[0] || '', bx + 34, y + 34, PAL.uiDim, 11);
+   727→      y += 74;
+   728→    });
+   729→
+   730→    const on = this.sel === this.order.length;
+   731→    const wBox = 470;
+   732→    const bx = W / 2 - wBox / 2;
+   733→    if (on) {
+   734→      drawPanel(g, bx, y, wBox, 62, { alpha: 0.9, border: PAL.cyan, accent: PAL.cyan });
+   735→      drawText(g, '❤', bx + 12, y + 6, PAL.soul, 14);
+   736→    } else {
+   737→      g.globalAlpha = 0.75;
+   738→      drawPanel(g, bx, y, wBox, 62, { alpha: 0.55, border: '#2a3038', accent: 'none' });
+   739→      g.globalAlpha = 1;
+   740→    }
+   741→    drawText(g, '剧情模式（自动演出）', bx + 34, y + 8, on ? PAL.cyan : PAL.ui, 15, on);
+   742→    drawText(g, this.storyOn ? '开启' : '关闭', bx + wBox - 70, y + 8, this.storyOn ? PAL.cyan : PAL.uiDim, 17, true);
+   743→    drawText(g, '对话与战斗自动运行，以剧情为主 · 游戏中可随时开关', bx + 34, y + 32, PAL.uiDim, 11);
+   744→
+   745→    drawText(g, 'Z 确认开始 · X 返回命名 · 剧情模式行可用 ←→ 切换', W / 2 - 190, H - 40, PAL.uiDim, 12);
+   746→    drawCRT(g, this.t);
+   747→  }
+   748→}
+   749→
+   750→/* ============================================================
+   751→ * 引擎
+   752→ * ============================================================ */
+   753→
+   754→export class Engine implements EngineCtrl {
+   755→  scenes: Scene[] = [];
+   756→  private raf = 0;
+   757→  private last = 0;
+   758→  private ctx: CanvasRenderingContext2D;
+   759→  inited = false;
+   760→
+   761→  constructor(private canvas: HTMLCanvasElement) {
+   762→    this.ctx = canvas.getContext('2d')!;
+   763→    this.ctx.imageSmoothingEnabled = false;
+   764→  }
+   765→
+   766→  boot() {
+   767→    if (this.inited) return;
+   768→    this.inited = true;
+   769→    // 调试钩子（供 E2E 测试）
+   770→    (window as any).__game = {
+   771→      get G() { return G; },
+   772→      get scene() { return engineRef ? engineRef.scenes[engineRef.scenes.length - 1] : null; },
+   773→      get phase() {
+   774→        const s = engineRef ? engineRef.scenes[engineRef.scenes.length - 1] : null;
+   775→        return s ? ((s as any).phase || (s as any).constructor.name) : 'none';
+   776→      },
+   777→    };
+   778→    (window as any).__input = Input;
+   779→    (window as any).__eng = this;
+   780→    import('./sprites').then(({ SPR }) => { (window as any).__spr = SPR; });
+   781→    initSprites();
+   782→    initTiles();
+   783→    loadCfg();
+   784→    Input.attach();
+   785→    registerBlip(() => sfx('blip'));
+   786→    registerSfxHooks(() => sfx('menu'), () => sfx('deny'));
+   787→
+   788→    // 调试参数
+   789→    const params = new URLSearchParams(window.location.search);
+   790→    const boot = params.get('boot');
+   791→    if (boot === 'battle') {
+   792→      const enemy = params.get('e') || 'flickerer';
+   793→      import('./battle').then(({ BattleScene }) => {
+   794→        const bs = new BattleScene({
+   795→          enemies: [enemy],
+   796→          opts: { music: 'battle', canFlee: false },
+   797→          ctrl: this,
+   798→          onEnd: () => { this.toTitle(); },
+   799→          onDeath: () => { this.toTitle(); },
+   800→        });
+   801→        this.scenes = [bs];
+   802→      });
+   803→    } else if (boot && boot.startsWith('map:')) {
+   804→      const id = boot.slice(4);
+   805→      resetG();
+   806→      this.startGameAt(id, 2, 2);
+   807→    } else if (boot === 'new') {
+   808→      resetG();
+   809→      this.startGame('boot');
+   810→    } else {
+   811→      this.toTitle();
+   812→    }
+   813→
+   814→    // 主循环
+   815→    const loop = (t: number) => {
+   816→      const dt = clamp((t - this.last) / 1000, 0, 0.05);
+   817→      this.last = t;
+   818→      const top = this.scenes[this.scenes.length - 1];
+   819→      if (top) {
+   820→        // 首次用户交互激活音频
+   821→        if (AudioSys.ensure()) { /* 音频可用 */ }
+   822→        top.update(dt);
+   823→        this.ctx.clearRect(0, 0, W, H);
+   824→        top.draw(this.ctx);
+   825→      }
+   826→      Input.endFrame();
+   827→      this.raf = requestAnimationFrame(loop);
+   828→    };
+   829→    this.raf = requestAnimationFrame(loop);
+   830→  }
+   831→
+   832→  destroy() {
+   833→    cancelAnimationFrame(this.raf);
+   834→    stopMusic();
+   835→  }
+   836→
+   837→  /* ---- 场景栈 ---- */
+   838→  push(s: Scene) { this.scenes.push(s); }
+   839→  pop() { this.scenes.pop(); }
+   840→  replace(s: Scene) { this.scenes.pop(); this.scenes.push(s); }
+   841→
+   842→  gameOver() {
+   843→    stopMusic();
+   844→    playMusic('gameover');
+   845→    this.scenes = [new GameOverScene(this)];
+   846→  }
+   847→
+   848→  ending(id: 'A' | 'B') {
+   849→    this.scenes = [new EndingScene(this, id)];
+   850→  }
+   851→
+   852→  toTitle() {
+   853→    stopMusic();
+   854→    playMusic('title');
+   855→    this.scenes = [new TitleScene(this, hasAnySave())];
+   856→  }
+   857→
+   858→  startGame(bootScript: string | null, restore = false) {
+   859→    const ow = new OverworldScene(this, G.map, G.x, G.y, G.dir, bootScript && !restore ? bootScript : undefined);
+   860→    ow.menuHook = () => {
+   861→      sfx('confirm');
+   862→      this.push(new MenuScene(this));
+   863→    };
+   864→    this.scenes = [ow];
+   865→  }
+   866→
+   867→  startGameAt(mapId: string, x: number, y: number) {
+   868→    const ow = new OverworldScene(this, mapId, x, y, 'down', undefined);
+   869→    ow.menuHook = () => {
+   870→      sfx('confirm');
+   871→      this.push(new MenuScene(this));
+   872→    };
+   873→    this.scenes = [ow];
+   874→  }
+   875→}
+   876→
+   877→/* 供 page.tsx 挂载 */
+   878→let engineRef: Engine | null = null;
+   879→export function mountGame(canvas: HTMLCanvasElement): Engine {
+   880→  if (engineRef) return engineRef;
+   881→  const eng = new Engine(canvas);
+   882→  engineRef = eng;
+   883→  eng.boot();
+   884→  return eng;
+   885→}
+   886→export function getEngine(): Engine | null { return engineRef; }
+   887→

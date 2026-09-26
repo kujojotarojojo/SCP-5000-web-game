@@ -1,0 +1,28 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "1) **开关面板与按钮颜色**：画面中清晰可见墙面上的工业开关面板，其中心的主按钮为**红色**。\n2) **贴图清晰度与层次**：贴图非常清晰且具有明显的**立体感**。面板拥有深色的外框、内部红色的方形按钮以及上方/下方的指示灯或接口细节，层次分明。\n3) **周围环境渲染**：环境渲染**无错误**。背景为带有网格线的深色墙壁，地面有黄色的警示线，整体像素风格统一，光影和透视逻辑正常。",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 1790405531,
+  "id": "202609261452083204f89f0b1d494f",
+  "model": "glm-5v-turbo",
+  "object": "chat.completion",
+  "request_id": "202609261452083204f89f0b1d494f",
+  "usage": {
+    "completion_tokens": 119,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 953,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "total_tokens": 1072
+  }
+}

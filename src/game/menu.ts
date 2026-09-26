@@ -5,22 +5,27 @@
  * ============================================================ */
 
 import {
-  Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText, clamp, saveCfg,
-  sfxMenu, sfxDeny, drawPanel, drawRule, drawCRT, isStory, curDiff, playerName, DIFFS,
+  Scene, EngineCtrl, Input, G, CFG, PAL, W, H, drawText, wrapText, clamp, saveCfg, gameSpeed,
+  sfxMenu, sfxDeny, drawPanel, drawRule, drawCRT, isStory, curDiff, playerName, DIFFS, readMeta, writeMeta,
 } from './core';
 import { SPR, drawSprite } from './sprites';
 import { sfx, AudioSys } from './audio';
 import { ITEMS, DOCS, applyItem, DOC_COUNT } from './story';
-import { readMeta } from './core';
+import { O5AuthScene, DevChapterScene, devFullRestore, devSupplies, devUnlockDocs, cycleSpeed, SPEED_STEPS } from './devmode';
+import { BossRushScene } from './bossrush';
 
-type Tab = 'status' | 'items' | 'docs' | 'system';
+type Tab = 'status' | 'items' | 'docs' | 'system' | 'dev';
 
-const TABS: [Tab, string, string][] = [
+const BASE_TABS: [Tab, string, string][] = [
   ['status', '状态', 'STATUS'],
   ['items', '物品', 'ITEMS'],
   ['docs', '档案', 'DOCS'],
   ['system', '系统', 'SYSTEM'],
 ];
+
+function currentTabs(): [Tab, string, string][] {
+  return G.flags.devMode ? [...BASE_TABS, ['dev', '开发', 'DEV']] : BASE_TABS;
+}
 
 function fmtTime(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -38,14 +43,20 @@ export class MenuScene implements Scene {
   t = 0;
   private volHint = 0;
 
-  constructor(private ctrl: EngineCtrl) {}
+  constructor(private ctrl: EngineCtrl) {
+    // 从 meta 恢复开发者模式标记（刷新后仍有效）
+    if (readMeta().devMode) G.flags.devMode = true;
+  }
 
   update(dt: number) {
     this.t += dt;
     if (this.volHint > 0) this.volHint -= dt;
     if (this.docView) { this.updateDocView(); return; }
 
+    const TABS = currentTabs();
     const ti = TABS.findIndex(([id]) => id === this.tab);
+    // 页签集合变化时回退到安全页签
+    if (ti < 0) { this.tab = 'status'; this.sel = -1; }
 
     if (Input.pressed('menu') || Input.pressed('cancel')) {
       sfx('cancel');
@@ -132,16 +143,75 @@ export class MenuScene implements Scene {
           sfx('confirm');
           this.ctrl.replace({ update: () => {}, draw: () => {} } as Scene);
           window.location.reload();
+        } else if (this.sel === 7) {
+          // 隐藏行：O5 身份验证（作弊码入口）
+          sfx('confirm');
+          this.sel = -1;
+          this.ctrl.push(new O5AuthScene(this.ctrl, () => {
+            // 解锁成功后自动跳到开发页签
+            this.tab = 'dev';
+            this.sel = -1;
+          }));
         } else adjust(1);
       }
+    } else if (this.tab === 'dev') {
+      this.updateDev();
     }
   }
 
   private rowCount(): number {
     if (this.tab === 'items') return Math.max(1, G.items.length);
     if (this.tab === 'docs') return Math.max(1, G.docs.length);
-    if (this.tab === 'system') return 7;
+    if (this.tab === 'system') return 8;
+    if (this.tab === 'dev') return 8;
     return 0;
+  }
+
+  /* ---------------- 开发者页签逻辑 ---------------- */
+  private updateDev() {
+    const adjust = (d: number) => {
+      if (this.sel === 0) {
+        G.flags.devInvincible = !G.flags.devInvincible;
+        sfx('switch');
+      } else if (this.sel === 1) {
+        CFG.devSpeed = cycleSpeed(gameSpeed());
+        saveCfg();
+        sfx('confirm');
+      }
+    };
+    if (Input.pressed('left')) adjust(-1);
+    if (Input.pressed('right')) adjust(1);
+    if (Input.pressed('confirm')) {
+      if (this.sel === 0) { G.flags.devInvincible = !G.flags.devInvincible; sfx('switch'); }
+      else if (this.sel === 1) { CFG.devSpeed = cycleSpeed(gameSpeed()); saveCfg(); sfx('confirm'); }
+      else if (this.sel === 2) {
+        // 章节跳转
+        sfx('confirm');
+        this.ctrl.push(new DevChapterScene(this.ctrl));
+      } else if (this.sel === 3) {
+        // 直连战斗（BOSS 图鉴）
+        sfx('confirm');
+        this.ctrl.push(new BossRushScene(this.ctrl, 'dev'));
+      } else if (this.sel === 4) {
+        devFullRestore(); sfx('save');
+      } else if (this.sel === 5) {
+        devSupplies(); sfx('save');
+      } else if (this.sel === 6) {
+        devUnlockDocs(); sfx('save');
+      } else if (this.sel === 7) {
+        // 关闭开发者模式
+        G.flags.devMode = false;
+        G.flags.devInvincible = false;
+        CFG.devSpeed = 1;
+        saveCfg();
+        const meta = readMeta();
+        meta.devMode = false;
+        writeMeta(meta);
+        sfx('deny');
+        this.tab = 'system';
+        this.sel = -1;
+      }
+    }
   }
 
   private updateDocView() {
@@ -170,26 +240,29 @@ export class MenuScene implements Scene {
     if (badge) drawText(g, badge, 210, 16, PAL.cyan, 11, true);
     drawText(g, fmtTime(G.playtime), W - 110, 16, PAL.uiDim, 12);
 
-    // ---- 页签 ----
-    const tabW = 128, gap = 10;
+    // ---- 页签（开发者模式追加「开发」页，自动收窄宽度） ----
+    const TABS = currentTabs();
+    const gap = 10;
+    const tabW = Math.min(128, Math.floor((W - 40 - (TABS.length - 1) * gap) / TABS.length));
     const totalW = TABS.length * tabW + (TABS.length - 1) * gap;
     const x0 = (W - totalW) / 2;
     TABS.forEach(([id, label], i) => {
       const x = x0 + i * (tabW + gap);
       const on = this.tab === id;
       const focus = on && this.sel === -1;
+      const isDev = id === 'dev';
       // 页签底
-      g.fillStyle = on ? 'rgba(216,164,58,0.14)' : 'rgba(255,255,255,0.03)';
+      g.fillStyle = on ? (isDev ? 'rgba(255,217,61,0.16)' : 'rgba(216,164,58,0.14)') : 'rgba(255,255,255,0.03)';
       g.fillRect(x, 40, tabW, 30);
       if (on) {
-        g.strokeStyle = focus ? PAL.yellow : PAL.suit;
+        g.strokeStyle = focus ? (isDev ? PAL.yellow : PAL.yellow) : (isDev ? PAL.yellow : PAL.suit);
         g.lineWidth = focus ? 2 : 1;
         g.strokeRect(x + 0.5, 40.5, tabW - 1, 29);
         // 下沿亮条
-        g.fillStyle = focus ? PAL.yellow : PAL.suit;
+        g.fillStyle = focus ? PAL.yellow : (isDev ? PAL.yellow : PAL.suit);
         g.fillRect(x, 68, tabW, 3);
       }
-      drawText(g, label, x + tabW / 2 - label.length * 8, 49, on ? PAL.suit : PAL.uiDim, 15, on);
+      drawText(g, label, x + tabW / 2 - label.length * 8, 49, on ? (isDev ? PAL.yellow : PAL.suit) : PAL.uiDim, 15, on);
       if (id === 'docs' && G.docs.length) {
         const isNew = G.docs.some((d) => G.flags['newdoc_' + d]);
         drawText(g, `${G.docs.length}`, x + tabW - 22, 47, isNew ? PAL.yellow : PAL.cyan, 11, true);
@@ -203,17 +276,20 @@ export class MenuScene implements Scene {
     if (this.tab === 'items') this.drawItems(g);
     if (this.tab === 'docs') this.drawDocs(g);
     if (this.tab === 'system') this.drawSystem(g);
+    if (this.tab === 'dev') this.drawDev(g);
 
     // ---- 底部提示 ----
     const hint = this.sel === -1
       ? '←→ 切换页签 · ↓ 进入'
       : this.tab === 'system'
         ? '↑↓ 选择 · ←→ 调节 · Z 确认'
-        : this.tab === 'items'
-          ? '↑↓ 选择 · Z 使用 · ↑ 回到页签'
-          : this.tab === 'docs'
-            ? '↑↓←→ 选择 · Z 阅读 · X 关闭'
-            : '←→ 切换页签 · X 关闭菜单';
+        : this.tab === 'dev'
+          ? '↑↓ 选择 · ←→ 调节 · Z 确认 · O5 权限已激活'
+          : this.tab === 'items'
+            ? '↑↓ 选择 · Z 使用 · ↑ 回到页签'
+            : this.tab === 'docs'
+              ? '↑↓←→ 选择 · Z 阅读 · X 关闭'
+              : '←→ 切换页签 · X 关闭菜单';
     drawText(g, hint, 22, H - 26, PAL.uiDim, 11);
     drawText(g, 'X 关闭', W - 70, H - 26, PAL.uiDim, 11);
     drawCRT(g, this.t);
@@ -350,14 +426,25 @@ export class MenuScene implements Scene {
   /* ---------------- 系统 ---------------- */
   private drawSystem(g: CanvasRenderingContext2D) {
     const rows = this.sysRows();
+    const spacing = rows.length > 7 ? 42 : 50;   // 8 行时收紧防溢出
     rows.forEach((r, i) => {
-      const y = 112 + i * 50;
+      const y = 108 + i * spacing;
       const on = i === this.sel;
-      if (on) {
+      const hidden = i === rows.length - 1 && !G.flags.devMode;
+      if (on && !hidden) {
         g.fillStyle = 'rgba(216,164,58,0.1)';
         g.fillRect(48, y - 8, W - 96, 42);
         const spr = SPR.heart;
         if (spr) g.drawImage(spr, 52, y);
+      }
+      if (hidden) {
+        // 隐藏行：伪装成分隔符的省略号（选中时轻微亮起 + 极小暗示）
+        const dim = on ? '#3a4148' : '#2a3038';
+        drawText(g, '· · · · · · · · · ·', 300, y + 2, dim, 12);
+        if (on && Math.floor(this.t * 2) % 2 === 0) {
+          drawText(g, 'O5', 560, y + 2, '#2a3038', 9);
+        }
+        return;
       }
       drawText(g, r.label, 84, y, on ? PAL.yellow : PAL.ui, 15, on);
       if (r.slider) {
@@ -397,6 +484,43 @@ export class MenuScene implements Scene {
       { label: '天气效果', text: CFG.weather ? '开' : '关' },
       { label: '剧情模式（自动演出）', text: isStory() ? '开 · 对话与战斗自动运行' : '关' },
       { label: '返回标题', text: '（进度保存于存档点）' },
+      { label: '· · · · · · · · · ·', text: '' },   // 隐藏入口：O5 身份验证
     ];
+  }
+
+  /* ---------------- 开发者（O5 权限） ---------------- */
+  private drawDev(g: CanvasRenderingContext2D) {
+    // 顶部状态条
+    const breathe = 0.6 + Math.sin(this.t * 3) * 0.3;
+    g.globalAlpha = 0.1 * breathe;
+    g.fillStyle = PAL.yellow;
+    g.fillRect(20, 88, W - 40, 34);
+    g.globalAlpha = 1;
+    drawText(g, '◆ O5 权限已激活 —— 时间线在你的掌心', 34, 96, PAL.yellow, 12, true);
+    drawText(g, `无敌 ${G.flags.devInvincible ? '开' : '关'} · 倍速 ×${gameSpeed()}`, W - 190, 96, G.flags.devInvincible ? PAL.yellow : PAL.uiDim, 11, true);
+
+    const rows: { label: string; text: string; hint?: string }[] = [
+      { label: '无敌模式', text: G.flags.devInvincible ? '开 · 伤害与精神衰减全部免疫' : '关', hint: '←→ / Z 切换' },
+      { label: '游戏倍速', text: `×${gameSpeed()}`, hint: `档位 ${SPEED_STEPS.map((s) => '×' + s).join(' ')}` },
+      { label: '章节跳转', text: '全 19 张地图 · 任意流程', hint: 'Z 打开时间线' },
+      { label: '直连战斗', text: '14 个目标 · BOSS 图鉴', hint: 'Z 打开收容协议清单' },
+      { label: '状态全满', text: '生命 / 能量 / 精神', hint: 'Z 执行' },
+      { label: '物资补给', text: '医疗包×2 口粮×3 电池×2 镇静剂', hint: 'Z 执行' },
+      { label: '档案全解锁', text: `${G.docs.length}/${DOC_COUNT} 篇`, hint: 'Z 执行' },
+      { label: '关闭开发者模式', text: '清除 O5 权限与作弊状态', hint: 'Z 执行' },
+    ];
+    rows.forEach((r, i) => {
+      const y = 140 + i * 38;
+      const on = i === this.sel;
+      if (on) {
+        g.fillStyle = 'rgba(255,217,61,0.1)';
+        g.fillRect(48, y - 7, W - 96, 34);
+        const spr = SPR.heart;
+        if (spr) g.drawImage(spr, 52, y + 1);
+      }
+      drawText(g, r.label, 84, y, on ? PAL.yellow : PAL.ui, 14, on);
+      drawText(g, r.text, 260, y, on ? PAL.suit : PAL.uiDim, 12);
+      if (r.hint) drawText(g, r.hint, 490, y, on ? PAL.cyan : '#3a4148', 10);
+    });
   }
 }

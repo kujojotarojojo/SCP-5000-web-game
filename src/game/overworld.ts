@@ -5,7 +5,7 @@
  * ============================================================ */
 
 import {
-  Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng, CFG,
+  Scene, EngineCtrl, Input, G, PAL, W, H, TILE, clamp, lerp, dist, drawText, rng, CFG, gameSpeed,
   DialogBox, ChoiceBox, Particles, Rings, autoSave, saveGame, changeSanity, changeHp, addDoc, hasDoc,
   addItem, removeItem, drawPanel, drawRule, drawCRT, isStory, curDiff,
 } from './core';
@@ -1538,7 +1538,7 @@ export class OverworldScene implements Scene {
           } else if (SPR[base + '_1']) {
             // 各道具专属帧率：火焰快、蒸汽慢、红绿灯闪烁、余烬明灭（默认 3.2fps）
             const fps = base === 'p_fbarrel' ? 8 : base === 'p_steam' ? 1.7 : base === 'p_tlight' ? 0.85
-              : base === 'p_anom' ? 1.1 : base === 'p_smolder' ? 0.75 : 3.2;
+              : base === 'p_anom' ? 1.1 : base === 'p_smolder' ? 0.75 : base === 'p_save' ? 1.2 : 3.2;
             key = base + '_' + (Math.floor(this.time * fps) % 2);
           }
           // 霓虹招牌：不规则断路闪烁（老化镇流器质感，非等周期）
@@ -1558,14 +1558,83 @@ export class OverworldScene implements Scene {
             g.fill();
             g.globalAlpha = 1;
           }
-          if (key === 'p_save') {
-            const pulse = 0.4 + Math.sin(this.time * 2.4) * 0.2;
-            g.globalAlpha = pulse * 0.4;
-            g.fillStyle = PAL.cyan;
-            g.beginPath();
-            g.arc(dx, dy - 18, 20, 0, Math.PI * 2);
-            g.fill();
+          if (base === 'p_save') {
+            const breathe = 0.5 + Math.sin(this.time * 2.2) * 0.5;
+            // 光柱：从投影仪顶部（dy-30）向上渐隐至悬浮光点（dy-46）
+            const beam = g.createLinearGradient(0, dy - 28, 0, dy - 46);
+            beam.addColorStop(0, `rgba(255,217,61,${0.26 * breathe})`);
+            beam.addColorStop(1, 'rgba(255,217,61,0)');
+            g.fillStyle = beam;
+            g.fillRect(dx - 7, dy - 46, 14, 18);
+            g.globalAlpha = 0.1 + 0.08 * breathe;
+            g.fillStyle = '#ffd93d';
+            g.beginPath(); g.arc(dx, dy - 40, 15, 0, Math.PI * 2); g.fill();
             g.globalAlpha = 1;
+            if (rng() < 0.12) {
+              this.particles.spawn(dx + (rng() - 0.5) * 10, dy - 26, 1, rng() < 0.6 ? '#58d6c8' : '#ffd93d', 8, 1, 1.3, -14);
+            }
+          }
+          // 开关面板 v2：关=红灯呼吸 / 开=绿灯稳定辉光
+          if (base === 'p_sw_off' || base === 'p_sw_on') {
+            const isOn = base === 'p_sw_on';
+            const gl = isOn ? 0.14 + Math.sin(this.time * 3.2) * 0.03 : 0.08 + Math.sin(this.time * 1.4) * 0.06;
+            g.globalAlpha = Math.max(0.02, gl);
+            g.fillStyle = isOn ? '#7ee08a' : '#e05252';
+            g.beginPath(); g.arc(dx, dy - 12, 13, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          // 充电桩 v2：指示灯条辉光 + 偶发电火花
+          if (base === 'p_charger') {
+            const gl = 0.1 + Math.sin(this.time * 5 + tx) * 0.04;
+            g.globalAlpha = gl;
+            g.fillStyle = PAL.energy;
+            g.beginPath(); g.arc(dx, dy - 18, 12, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+            if (rng() < 0.02) {
+              this.particles.spawn(dx + (rng() - 0.5) * 8, dy - 18, 1, '#9fe5ff', 26, 1, 0.3);
+            }
+          }
+          // 挂钟：运行时指针（分针慢转/时针更慢）
+          if (base === 'p_clock') {
+            draws.push({
+              y: dy + 0.05,
+              fn: () => {
+                drawSprite(g, 'p_clock', dx, dy);
+                const cx = dx, cy = dy - 11;
+                const minA = this.time * 0.5;
+                const hrA = this.time * 0.5 / 12;
+                g.strokeStyle = '#10131a';
+                g.lineWidth = 1;
+                g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.sin(minA) * 5, cy - Math.cos(minA) * 5); g.stroke();
+                g.lineWidth = 2;
+                g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.sin(hrA) * 3, cy - Math.cos(hrA) * 3); g.stroke();
+              },
+            });
+            continue;
+          }
+          // 落地灯：暖黄光晕呼吸
+          if (base === 'p_floorlamp') {
+            const gl = 0.13 + Math.sin(this.time * 2.4 + tx) * 0.03;
+            g.globalAlpha = gl;
+            g.fillStyle = '#ffd98a';
+            g.beginPath(); g.arc(dx, dy - 26, 22, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = gl * 0.8;
+            g.beginPath(); g.arc(dx, dy - 26, 12, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          // 窗户：冷夜光呼吸（雨夜质感）
+          if (base === 'p_window') {
+            const gl = 0.07 + Math.sin(this.time * 1.1 + tx * 2.3) * 0.035;
+            g.globalAlpha = Math.max(0.01, gl);
+            g.fillStyle = '#9fc4e8';
+            g.beginPath(); g.arc(dx, dy - 14, 17, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          // 暖气片：热浪微尘上升
+          if (base === 'p_heater') {
+            if (rng() < 0.04) {
+              this.particles.spawn(dx + (rng() - 0.5) * 18, dy - 8, 1, 'rgba(255,220,180,0.5)', 5, 1, 1.6, -8);
+            }
           }
           // 篝火：呼吸光晕 + 飞散火星
           if (key.startsWith('p_fire')) {
@@ -1710,12 +1779,12 @@ export class OverworldScene implements Scene {
           drawShadow(g, dx, dy - 2);
           drawSprite(g, n.sprite, dx, dy + bob, 1, flip);
           if (talking) {
-            // 对话气泡点点
+            // 对话气泡点点（NPC v2 变高，气泡上移）
             const a = 0.5 + Math.sin(this.time * 6) * 0.3;
             g.globalAlpha = a;
             g.fillStyle = PAL.ui;
             for (let b = 0; b < 3; b++) {
-              g.fillRect(dx + 6 + b * 4, dy - 46 - Math.sin(this.time * 4 + b) * 2, 2, 2);
+              g.fillRect(dx + 6 + b * 4, dy - 52 - Math.sin(this.time * 4 + b) * 2, 2, 2);
             }
             g.globalAlpha = 1;
           }
@@ -1982,6 +2051,21 @@ export class OverworldScene implements Scene {
       drawText(g, '▶', W - 124, sy + 6, PAL.cyan, 11, true);
       g.globalAlpha = 1;
       drawText(g, '剧情 · 自动演出', W - 108, sy + 6, PAL.cyan, 11, true);
+    }
+    // 开发者倍速角标（金色，倍速≠1时显示）
+    if (gameSpeed() !== 1) {
+      const sy = isStory() ? y - 56 : y - 28;
+      drawPanel(g, W - 132, sy, 122, 24, { alpha: 0.55, border: 'rgba(216,164,58,0.5)', accent: 'none' });
+      const pulse = 0.75 + Math.sin(this.time * 4) * 0.25;
+      g.globalAlpha = pulse;
+      drawText(g, '≫', W - 124, sy + 6, PAL.suit, 11, true);
+      g.globalAlpha = 1;
+      drawText(g, `游戏倍速 ×${gameSpeed()}`, W - 106, sy + 6, PAL.suit, 11, true);
+    }
+    // 开发者无敌角标（金色描边心形提示）
+    if (G.flags.devInvincible) {
+      drawSprite(g, 'heart', 20, y - 4);
+      drawText(g, '∞', 30, y - 26, PAL.yellow, 10, true);
     }
   }
 }
