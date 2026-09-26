@@ -362,3 +362,84 @@ html.scp-root body {
     animation: none !important;
   }
 }
+
+/* ===================== 主页 v3 现代化 ===================== */
+
+/* 入场渐显上移 */
+@keyframes home-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.home-rise { animation: home-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.home-rise-1 { animation-delay: 0.05s; }
+.home-rise-2 { animation-delay: 0.14s; }
+.home-rise-3 { animation-delay: 0.22s; }
+.home-rise-4 { animation-delay: 0.3s; }
+
+/* 收容网格背景 */
+.home-grid {
+  background-image:
+    linear-gradient(rgba(126, 232, 220, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(126, 232, 220, 0.035) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 90% 70% at 50% 38%, black 30%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 38%, black 30%, transparent 78%);
+}
+
+/* 琥珀氛围光呼吸 */
+@keyframes home-glow {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.85; }
+}
+.home-glow { animation: home-glow 6s ease-in-out infinite; }
+
+/* REC 录制指示灯 */
+@keyframes home-rec {
+  0%, 55% { opacity: 1; }
+  60%, 100% { opacity: 0.15; }
+}
+.home-rec { animation: home-rec 1.6s steps(1) infinite; }
+
+/* 键帽 */
+.home-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.55rem;
+  height: 1.35rem;
+  padding: 0 0.4rem;
+  border-radius: 0.3rem;
+  border: 1px solid rgba(126, 232, 220, 0.18);
+  border-bottom-width: 2px;
+  background: linear-gradient(180deg, rgba(22, 30, 34, 0.95), rgba(13, 18, 21, 0.95));
+  color: #a8dcd2;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+  user-select: none;
+}
+
+/* 游戏框角标（SCP 收容风格） */
+.home-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: rgba(216, 164, 58, 0.55);
+  pointer-events: none;
+}
+
+/* 虚拟按键按压反馈 */
+.home-vk {
+  transition: transform 0.06s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+.home-vk:active {
+  transform: scale(0.92);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-rise, .home-rise-1, .home-rise-2, .home-rise-3, .home-rise-4,
+  .home-glow, .home-rec {
+    animation: none !important;
+  }
+}

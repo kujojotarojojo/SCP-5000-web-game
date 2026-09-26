@@ -2,7 +2,7 @@
 
 /**
  * SCP-5000：绝对排斥 —— 传说之下式像素 RPG
- * Canvas 640×480 · 整数/自适应缩放 · 全屏 · 键盘 + 触屏控制
+ * 主页 v3：收容监视器美学 · 实测容器自适应缩放 · 键盘 + 触屏控制
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
@@ -12,6 +12,7 @@ import { Input, KeyName } from '@/game/core';
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
   const [isTouch, setIsTouch] = useState(false);
   const [forceVk, setForceVk] = useState(false);   // 桌面端虚拟按键开关
   const [scale, setScale] = useState(1);
@@ -29,24 +30,19 @@ export default function Home() {
       const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
       const inFs = !!document.fullscreenElement;
       setFs(inFs);
-      let availW: number, availH: number;
-      if (inFs) {
-        availW = window.innerWidth - 8;
-        // 桌面端全屏：底部保留按键说明条高度（修复全屏时说明被吞）
-        const strip = touch ? 8 : 40;
-        availH = window.innerHeight - strip;
-      } else {
-        const pad = touch ? 200 : 16;
-        availW = window.innerWidth - 12;
-        availH = window.innerHeight - pad;
-      }
+      // 实测游戏区可用空间（布局真实高度，替代旧的经验值预留——彻底修复底部内容被吞）
+      const area = areaRef.current;
+      const availW = (area?.clientWidth ?? window.innerWidth) - 12;
+      // 触屏：为底部虚拟按键预留空间，避免遮挡画面
+      const availH = (area?.clientHeight ?? window.innerHeight) - (touch ? 178 : 10);
       let s = Math.min(availW / 640, availH / 480);
-      if (!inFs && s >= 1) s = Math.floor(s);      // 窗口模式整数缩放
-      else s = Math.max(0.4, Math.floor(s * 20) / 20);  // 全屏允许小数填充
+      if (!inFs && s >= 1) s = Math.floor(s);        // 窗口模式整数缩放（像素锐利）
+      else s = Math.max(0.4, Math.floor(s * 20) / 20); // 全屏允许小数填充
       setScale(s);
       setIsTouch(touch);
     };
-    const raf = requestAnimationFrame(compute);
+    // 双 rAF：等 flex 布局完成后再测量
+    const raf = requestAnimationFrame(() => requestAnimationFrame(compute));
     window.addEventListener('resize', compute);
     document.addEventListener('fullscreenchange', compute);
     return () => {
@@ -94,61 +90,129 @@ export default function Home() {
     if (down) Input.attach();
   }, []);
 
-  const btn = 'select-none touch-none flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900/80 text-zinc-200 font-bold active:bg-amber-900/70 active:border-amber-600 shadow-lg';
+  const btn = 'home-vk select-none touch-none flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900/85 text-zinc-200 font-bold active:bg-amber-900/70 active:border-amber-600 shadow-lg';
   const showVk = isTouch || forceVk;
 
   return (
-    <main className="flex min-h-screen w-full flex-col items-center justify-start bg-[#04060a] text-zinc-200" onPointerDown={focusCanvas}>
-      {/* 顶部信息条（全屏时隐藏） */}
+    <main
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#04060a] text-zinc-200"
+      onPointerDown={focusCanvas}
+    >
+      {/* ===== 背景装饰层 ===== */}
+      <div aria-hidden className="pointer-events-none fixed inset-0">
+        {/* 琥珀主光晕（护具辉光） */}
+        <div className="home-glow absolute left-1/2 top-[16%] h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse,rgba(216,164,58,0.10),transparent_65%)] blur-2xl" />
+        {/* 青色辅助光晕（SOUL） */}
+        <div className="absolute right-[8%] bottom-[6%] h-[300px] w-[420px] rounded-full bg-[radial-gradient(ellipse,rgba(88,214,200,0.06),transparent_65%)] blur-2xl" />
+        {/* 收容网格 */}
+        <div className="home-grid absolute inset-0" />
+        {/* 暗角 */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(0,0,0,0.55)_100%)]" />
+      </div>
+
+      {/* ===== 顶栏（全屏时隐藏） ===== */}
       {!fs && (
-        <div className="hidden md:flex w-full max-w-4xl items-center justify-between px-4 pt-2.5 pb-1.5">
-          <span className="flex items-center gap-2">
-            <span className="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500/80 shadow-[0_0_8px_rgba(245,158,11,0.6)]" />
-            <span className="text-[13px] font-bold tracking-[0.2em] text-amber-500/90">
-              SCP-5000 · 绝对排斥
+        <header className="home-rise home-rise-1 relative z-20 flex w-full shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2 md:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {/* 徽标方块 */}
+            <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-amber-700/50 bg-gradient-to-b from-amber-950/60 to-black shadow-[0_0_14px_rgba(216,164,58,0.18)]">
+              <span className="text-[15px] font-black text-amber-400">S</span>
+              <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-cyan-400/80 shadow-[0_0_6px_rgba(88,214,200,0.9)]" />
             </span>
-            <span className="text-[10px] tracking-widest text-zinc-600 border border-zinc-800 rounded px-1.5 py-px">WHY?</span>
-          </span>
-          <span className="flex items-center gap-3 text-[11px] text-zinc-500">
+            <div className="flex min-w-0 flex-col leading-tight">
+              <span className="flex items-center gap-2">
+                <span className="truncate text-[15px] font-black tracking-[0.14em] text-amber-400/95">
+                  SCP-5000
+                </span>
+                <span className="hidden text-[11px] font-semibold tracking-[0.3em] text-zinc-500 sm:inline">
+                  绝对排斥
+                </span>
+                <span className="hidden rounded border border-zinc-800 bg-zinc-900/60 px-1.5 py-px text-[9px] font-bold tracking-widest text-zinc-500 md:inline">
+                  v1.0
+                </span>
+              </span>
+              <span className="hidden text-[10px] tracking-[0.22em] text-zinc-600 sm:block">
+                WHY DID YOU DO IT?
+              </span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
             <button
-              className="px-2 py-0.5 rounded border border-zinc-700 hover:border-amber-600 hover:text-amber-400 transition-colors"
+              className="rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-[11px] font-semibold text-zinc-400 transition-colors hover:border-cyan-700/60 hover:text-cyan-300"
               onClick={() => setForceVk((v) => !v)}
             >{forceVk ? '关闭虚拟按键' : '虚拟按键'}</button>
-            <span className="text-zinc-600">|</span>
-            <span>方向键/WASD 移动 · Z 互动 · Shift 认知过滤 · C 菜单 · F 全屏</span>
-          </span>
-        </div>
+            <button
+              className="rounded-full border border-amber-800/50 bg-amber-950/30 px-3 py-1.5 text-[11px] font-semibold text-amber-400/90 transition-colors hover:border-amber-600 hover:text-amber-300"
+              onClick={toggleFs}
+              title="全屏 (F)"
+            >⛶ 全屏</button>
+          </div>
+        </header>
       )}
 
-      {/* 游戏包装层（全屏目标） */}
+      {/* ===== 游戏区（自适应） ===== */}
       <div
         ref={wrapRef}
-        className={fs ? 'fixed inset-0 z-50 flex items-center justify-center bg-black' : 'relative flex items-center justify-center w-full'}
+        className={fs
+          ? 'fixed inset-0 z-50 flex items-center justify-center bg-black'
+          : 'relative z-10 flex min-h-0 flex-1 items-center justify-center px-2'}
         style={fs ? { background: '#000' } : undefined}
       >
-        <div className="relative">
-          <canvas
-            ref={canvasRef}
-            tabIndex={0}
-            className="block outline-none"
-            style={{
-              width: 640 * scale,
-              height: 480 * scale,
-              imageRendering: 'pixelated',
-              boxShadow: fs ? 'none' : '0 0 60px rgba(216,164,58,0.08), 0 0 4px rgba(0,0,0,0.8)',
-              background: '#020304',
-              touchAction: 'none',
-            }}
-          />
-          {/* 全屏按钮 */}
-          <button
-            className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-md border border-amber-900/60 bg-black/60 text-amber-500/80 text-xs font-bold hover:border-amber-500 hover:text-amber-300 transition-colors backdrop-blur-sm"
-            onClick={toggleFs}
-            title="全屏 (F)"
-          >{fs ? '⤢ 退出全屏' : '⛶ 全屏'}</button>
+        <div
+          ref={areaRef}
+          data-game-area
+          className={fs ? 'flex h-full w-full items-center justify-center' : 'flex h-full w-full items-center justify-center'}
+        >
+          <div className="relative">
+            {/* 画布外框光晕 */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -inset-6 rounded-2xl bg-[radial-gradient(ellipse,rgba(216,164,58,0.07),transparent_70%)] blur-xl"
+            />
+            {/* 收容角标 */}
+            <span aria-hidden className="home-corner -left-2 -top-2 border-l-2 border-t-2" />
+            <span aria-hidden className="home-corner -right-2 -top-2 border-r-2 border-t-2" />
+            <span aria-hidden className="home-corner -bottom-2 -left-2 border-b-2 border-l-2" />
+            <span aria-hidden className="home-corner -bottom-2 -right-2 border-b-2 border-r-2" />
+
+            <canvas
+              ref={canvasRef}
+              tabIndex={0}
+              className="home-rise home-rise-2 block outline-none"
+              style={{
+                width: 640 * scale,
+                height: 480 * scale,
+                imageRendering: 'pixelated',
+                boxShadow: fs
+                  ? 'none'
+                  : '0 0 0 1px rgba(216,164,58,0.14), 0 0 46px rgba(216,164,58,0.07), 0 18px 50px rgba(0,0,0,0.65)',
+                background: '#020304',
+                borderRadius: 6,
+                touchAction: 'none',
+              }}
+            />
+
+            {/* 悬浮层：REC 指示 + 全屏按钮 */}
+            {!fs && (
+              <div className="absolute -top-7 right-0 flex items-center gap-3 text-[10px] tracking-widest text-zinc-600">
+                <span className="flex items-center gap-1.5">
+                  <span className="home-rec h-1.5 w-1.5 rounded-full bg-red-500/90 shadow-[0_0_6px_rgba(239,68,68,0.8)]" />
+                  LIVE · 640×480
+                </span>
+              </div>
+            )}
+            {!fs && (
+              <button
+                className="absolute right-2 top-2 z-10 rounded-md border border-amber-900/60 bg-black/55 px-2.5 py-1 text-xs font-bold text-amber-500/80 backdrop-blur-sm transition-colors hover:border-amber-500 hover:text-amber-300"
+                onClick={toggleFs}
+                title="全屏 (F)"
+              >⛶</button>
+            )}
+          </div>
         </div>
 
-        {/* 全屏内的底部按键说明条（纤细半透明，置于全屏容器内才可见；桌面端） */}
+        {/* 全屏内的底部按键说明条（纤细半透明） */}
         {fs && (
           <div className="absolute bottom-0 inset-x-0 z-40 hidden md:flex items-center justify-center gap-4 pb-1.5 pointer-events-none bg-gradient-to-t from-black/70 to-transparent">
             <span className="text-[11px] text-zinc-400/90 tracking-wide">
@@ -157,11 +221,11 @@ export default function Home() {
           </div>
         )}
 
-        {/* 触屏/虚拟控制（全屏内显示） */}
+        {/* 触屏/虚拟控制 */}
         {showVk && (
           <div className={fs
             ? 'fixed inset-x-0 bottom-0 z-30 flex items-end justify-between px-4 pb-4 pointer-events-none'
-            : 'fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-4 pointer-events-none'}>
+            : 'fixed inset-x-0 bottom-0 z-30 flex items-end justify-between px-4 pb-4 pointer-events-none'}>
             {/* 方向键 */}
             <div className="pointer-events-auto grid grid-cols-3 grid-rows-3 gap-1" style={{ width: 168, height: 168 }}>
               <span />
@@ -206,18 +270,52 @@ export default function Home() {
         )}
       </div>
 
-      {/* 全屏失败提示 */}
+      {/* ===== 全屏失败提示 ===== */}
       {fsErr && (
-        <div className="mt-2 px-3 py-1.5 rounded border border-amber-700/60 bg-amber-950/40 text-amber-300 text-xs max-w-[600px] text-center">
+        <div className="relative z-20 mx-auto -mt-1 mb-1 rounded-md border border-amber-700/60 bg-amber-950/40 px-3 py-1.5 text-amber-300 text-xs max-w-[600px] text-center">
           {fsErr}
         </div>
       )}
 
-      {/* 底部说明（桌面端） */}
+      {/* ===== 键位速查条（桌面 · 非全屏） ===== */}
       {!fs && (
-        <footer className="mt-2 hidden md:flex flex-col items-center gap-1 text-[11px] text-zinc-600 pb-3">
-          <span>基于 SCP Foundation 世界观 · 原作 SCP-5000 by Tanhony · CC BY-SA 3.0 · 战斗：战斗 / 行动 / 物品 / 仁慈</span>
-          <span className="text-zinc-700">若字母键(WASD/Z/X)无响应：请将输入法切换为英文(EN)状态，或点击游戏画面一次，或使用上方「虚拟按键」</span>
+        <div className="home-rise home-rise-3 relative z-10 hidden w-full shrink-0 justify-center gap-4 px-4 pt-2 md:flex">
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <span className="home-kbd">W A S D</span> / <span className="home-kbd">↑↓←→</span>
+            移动
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <span className="home-kbd !border-amber-800/60 !text-amber-300/90">Z</span>
+            互动 / 确认
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <span className="home-kbd">X</span>
+            取消
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <span className="home-kbd">C</span>
+            菜单
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <span className="home-kbd !border-cyan-800/50 !text-cyan-300/90">Shift</span>
+            认知过滤
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <span className="home-kbd">F</span>
+            全屏
+          </span>
+        </div>
+      )}
+
+      {/* ===== 底部信息（桌面 · 非全屏） ===== */}
+      {!fs && (
+        <footer className="home-rise home-rise-4 relative z-10 hidden w-full shrink-0 flex-col items-center gap-1 px-4 pb-2.5 text-center md:flex">
+          <span className="text-[10.5px] text-zinc-600">
+            基于 SCP Foundation 世界观 · 原作 SCP-5000 by Tanhony · CC BY-SA 3.0 · 战斗：战斗 / 行动 / 物品 / 仁慈
+          </span>
+          <span className="text-[10px] text-zinc-700">
+            若字母键(WASD/Z/X)无响应：请将输入法切换为英文(EN)状态，或点击游戏画面一次，或使用上方「虚拟按键」
+          </span>
         </footer>
       )}
     </main>
