@@ -59,3 +59,4 @@ tool-results/
 # build artifacts & QA screenshots (release assets, not source)
 download/*.zip
 scripts/qa_*.png
+!download/scp5000-web-v1.0.0.zip
