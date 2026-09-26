@@ -55,3 +55,7 @@ server.log
 # sandbox internals
 tool-results/
 .zscripts/*.pid
+
+# build artifacts & QA screenshots (release assets, not source)
+download/*.zip
+scripts/qa_*.png
