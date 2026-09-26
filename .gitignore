@@ -60,3 +60,6 @@ tool-results/
 download/*.zip
 scripts/qa_*.png
 !download/scp5000-web-v1.0.2.zip
+
+# SSH access backup (NEVER commit — private key)
+.ssh-key-backup/
