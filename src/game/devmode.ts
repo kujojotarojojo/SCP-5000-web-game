@@ -49,12 +49,11 @@ export class O5AuthScene implements Scene {
       return;
     }
     if (this.state === 'deny') {
-      if (this.msgT > 1.2 && (Input.pressed('confirm') || Input.pressed('cancel') || true)) {
-        if (this.msgT > 1.6) {
-          this.state = 'input';
-          this.code = '';
-          this.msgT = 0;
-        }
+      // 拒绝提示停留 1.6s 后自动回到输入态（原实现的按键条件恒真，等价于纯计时）
+      if (this.msgT > 1.6) {
+        this.state = 'input';
+        this.code = '';
+        this.msgT = 0;
       }
       return;
     }
@@ -349,9 +348,10 @@ export function devSupplies() {
   addItem('sedative', 1);
 }
 
-/** 开发者工具：解锁全部档案（供菜单调用） */
+/** 开发者工具：解锁全部档案（供菜单调用；隐藏真相档案不在其列——由集齐后自动浮现） */
 export function devUnlockDocs() {
   for (const id of Object.keys(DOCS)) {
+    if (id === 'doc_why') continue;
     if (!G.docs.includes(id)) G.docs.push(id);
   }
 }

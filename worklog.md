@@ -336,3 +336,49 @@ Stage Summary:
 - 配乐从 16 → 26 首，全部场景音乐差异化：19 张地图中 7 张换新曲、3 场战斗换专属曲、BOSS RUSH 选人+开发菜单从无声变专属曲
 - 最终战主题曲《终焉之外（变奏）》采用 Undertale 式主导动机手法：标题主题变奏再现
 - v1.0.2 发布内容 = favicon 更换 + 全场景配乐；重打 tag 推送，工作流自动发布并清理旧版
+
+---
+Task ID: 16
+Agent: ZCode (接手开发)
+Task: 第十轮：记录与成就系统大更新——成就系统/收容图鉴/结局图鉴/生涯统计/标题改版 + 存档与时长修复 + 一批 bug 清理
+
+Work Log:
+- 新增 achieve.ts（成就引擎）：23 项 SCP 风格成就（旅途5/抉择5/战斗3/收集5/挑战5），幂等解锁+localStorage 持久化（meta.achievements）+右上角滑入横幅队列（引擎主循环渲染，解锁音效 lvup）；跨周目数据全部入 Meta：docsFound（档案跨周目累计）、endingsSeen（结局图鉴）、enemyStats（每敌人遭遇/击杀/饶恕计数）、totals+merged 快照（生涯累计，mergeRunTotals 幂等合并防重复计数）
+- 新增 records.ts（档案·记录场景）：左侧四分类导航（成就/收容图鉴/结局/生涯统计）+右侧内容区——成就页按五组分组滚动列表（已解锁金色◆+未解锁灰◇+条件提示+底部详情条 UNLOCKED）、收容图鉴 14 卡片网格（未遭遇剪影+？，已遭遇显示立绘/名字/遭遇·击杀·饶恕计数+checkText 详情）、结局页 3 行（A/B/真相，已达成可 Z 回放全文——结局文本抽至 ending_text.ts 单一数据源）、生涯统计页 9 行（时长/死亡/击杀/饶恕/档案/图鉴/BOSS清缴/成就/结局）
+- 新增 SettingsScene（标题系统设置）：无需进游戏即可调音乐/音效/文字速度/CRT/天气，滑条可视化+saveCfg 持久化
+- 标题画面改版：2→6 入口两列网格（开始游戏/继续/BOSS RUSH/档案·记录/操作说明/系统设置），通关徽记/全清徽章构造时缓存，新增右下角「◆ 成就 x/23」角标
+- engine 主循环重做：游玩时长移至引擎统一累计（scenes[0] 为 Overworld 即计时——修复旧实现战斗/菜单/插叙时间全部漏计的 bug）；0.5s 状态巡检成就（精神归零/能量满载/穿护具）；updateAchToasts+drawAchToasts 横幅；document.hidden 失焦暂停（剧情模式自动演出不再跳页）
+- 死亡记账：GameState 新增 deaths 字段，GameOverScene 构造时 G.deaths++ + noteDeath()（生涯累计+ach_died1/died10）+ mergeRunTotals；BOSS RUSH 死亡为快照隔离不计生涯（设计决定）
+- 结局记账：toCredits 时 noteEnding（结局图鉴+ach_end_a/b/true+零杀通关 ach_pacifist）+ mergeRunTotals
+- battle.ts 挂钩：BattleScene 构造 noteEncounter（收容图鉴遭遇计数）；killEnemy→noteKill+ach_kill1/ach_slayer；spareEnemy→noteSpare+ach_spare1；存活战按饶恕计；checkLv LV5→ach_will5；新增 damageTaken 累计字段，finishBattle 时残血≤3 赢战斗→ach_near_death
+- bossrush.ts：结算挂钩 ach_rush1/rush_fast(<20s)/rush_perfect(damageTaken===0)/rush_all(全清)；战斗层弹回改用引擎新 popScene API（替换原 as any 直接 splice 场景栈的脆弱实现）；readRush 每帧调用改构造时缓存
+- overworld.ts：doc: 令牌与剧本 doc 步骤接入 noteDoc（跨周目档案+成就判定）；noteDoc 内实现隐藏真相档案 doc_why 自动浮现（G.docs 集齐 DOC_COUNT 时 addDoc——修复该档案此前无任何游戏内获取途径的缺口）；修复 NPC 交互 Math.abs(n.x-tx)<=0 恒等判断写法
+- menu.ts：状态页新增第 7 行「死亡 N 次 / 成就 x/23」；meta 读取改 0.5s 缓存（原每帧 2 次同步读 localStorage）；系统页「返回标题」从 window.location.reload() 改为 ctrl.toTitle()（修复整页闪白+绕过倍速复位）；修复页签描边三元两分支同值
+- page.tsx：桌面虚拟按键开关偏好持久化到 CFG.showVk（刷新保留；setState 移入双 rAF 回调避免 React Compiler set-state-in-effect 报错）
+- devmode.ts：O5 拒绝分支恒真条件清理（纯计时 1.6s 回输入态）；devUnlockDocs 排除 doc_why（保持隐藏档案由集齐后自动浮现的惊喜感）
+- core.ts：GameState+deaths/savedAt；loadSave 改手动/自动槽按 savedAt 时间戳取较新者（修复死亡后读档回退到过旧手动档的问题）；Meta 接口扩展（achievements/docsFound/endingsSeen/enemyStats/totals/merged）；EngineCtrl 增加 toTitle/popScene（bossrush/records/menu 统一走接口）
+- 存档兼容：旧 v2 存档（无 deaths/savedAt）实测读档正常，字段按 || 0 兜底，下次存档自动补全
+- E2E 实测（agent-browser 全程无错误徽标）：标题 6 入口网格+成就角标渲染✓；记录室四页全部正常（成就金色已解锁/图鉴剪影与已解锁立绘+遭遇6·击杀4计数/结局3行???/生涯统计9行）✓；命名确认→ach_boot 解锁✓；BOSS RUSH 开战→flickerer.enc=1✓；挂机死亡→快照恢复弹回✓；能量100→ach_energy100✓；攻击击杀（batch 精确时机会心 10 伤/次）→G.kills+ach_kill1+图鉴 kill 计数✓；结算 cleared=true/bestMs/tries+ach_rush1+ach_rush_perfect（无敌无伤判定正确）、rush_fast 271s>20s 正确未解锁✓；popScene 弹回后栈干净 3 层✓；状态页「死亡0/成就5/23」+旅途时长含战斗时间✓；菜单返回标题无闪白✓；旧存档读档兼容✓；标题系统设置音量 0.7→0.8 持久化✓；测试数据已清理
+- 回归验证：tsc src/game+src/app 0 错误、eslint 0 错误（page.tsx set-state-in-effect 修复后通过）
+
+Stage Summary:
+- 交付物：记录与成就系统大更新版（预览面板可玩）——23 项成就+解锁横幅、收容图鉴 14 实体遭遇统计、结局图鉴可回放、生涯统计跨周目累计、标题 6 入口改版+直达设置
+- 修复：游玩时长漏计（战斗/菜单时间现全部计入）、死亡后读档回退、返回标题整页 reload、doc_why 无获取途径、O5 恒真判断、每帧 localStorage 读取、场景栈 as any 越权操作、失焦后剧情模式跳页
+- 技术亮点：Meta 单库承载跨周目档案（成就/图鉴/结局/生涯+merged 幂等快照）、ending_text 抽取实现结局回放零重复、popScene API 化场景管理、引擎级时长统计与失焦暂停
+
+---
+Task ID: 17
+Agent: ZCode
+Task: 第十一轮（用户反馈）：BOSS RUSH 体验三修——战内暂停菜单（含退出挑战）/ 选人界面滚轮滚动+底栏下移 / 退出快捷键明示
+
+Work Log:
+- 战内暂停（需求①）：BattleOpts 新增 allowPause/onQuitBattle；EngineCtrl 新增 openPauseMenu(onQuit)（Engine 实现为 push MenuScene，避免 battle→menu 循环 import）；BattleScene.update 开头 tryPause()——C 键在白名单阶段（intro/menu/target/acts/items/mercy/enemyTurn/attackbar/attackAnim/text）呼出暂停，场景栈挂起使弹幕/攻击条/计时自然冻结，结算与死亡动画流程不响应；MenuScene 新增暂停构造参数 { onQuit }——顶栏显示「▸ 挑战暂停 · 战斗已冻结」青色提示，系统页第 7 行由"返回标题"变为「退出挑战（放弃本次挑战 · 恢复战前状态）」，确认后先 pop 菜单层再回调
+- abortBattle（bossrush.ts）：退出挑战=恢复战前 G 快照 + popScene 移除战斗层 + lock 解除 + playMusic('bossrush') + 灰色 toast「挑战已中止：×××—— 随时可以再来」；尝试次数不计（与死亡/结算区分）
+- 选人界面滚动（需求③）：网格 GRID_Y0 118→100，内容视口 VIEW_TOP=64 / VIEW_BOT=412（底栏上方），4 行卡片完整渲染于 clip+translate 滚动区；滚轮（Input.takeWheel ×0.55）与方向键换选（ensureVisible：选中卡片出视口即滚动贴边）双通道，scrollY 指数趋近 scrollTarget（1-exp(-14dt) 帧率无关）；视口上下 26px 渐隐遮罩 + 右侧 3px 滚动条滑块（滚动中高亮）；底栏下移 H-66→固定 418..474（56px 三行：名字+称号+纪录 / 描述 / 提示行），最后两张卡片（不灭孽蜥/普纽玛之影）不再被遮挡
+- 退出快捷键（需求②）：底栏提示行明示「↑↓←→ 选择 · Z 交战 · C 战斗中暂停 · X 退出挑战」——选人界面 X/ESC 一步退出（ESC 在全屏下被浏览器消费退出全屏属浏览器行为，X 为推荐快捷键）；战斗内新增 HUD 左上角呼吸提示「C 暂停」（仅 allowPause 战斗显示）
+- E2E 实测（agent-browser，全程无错误）：选人界面 3 行+第 4 行顶边可见、底栏三行排版正确；合成 WheelEvent 滚动后第 4 行完整显示（13 不灭孽蜥/14 普纽玛之影+最终试炼标记）；方向键 Down×3 → sel=12 自动滚至 scrollY=74（=MAX_SCROLL）✓；Z 开战 → C → 栈 [Title,BossRush,Battle,Menu] 暂停菜单弹出+顶栏提示+完整页签 ✓；系统页导航至「退出挑战」行 ✓；Z 确认 → 栈 [Title,BossRush] 干净弹回 + rushTries 不增 ✓
+- 回归：tsc src/game+src/app 0 错误、eslint 0 错误；测试数据已清理
+
+Stage Summary:
+- 用户三项反馈全部解决：①BOSS 战内 C 键呼出完整暂停菜单（战斗冻结+状态/物品/系统可查+「退出挑战」恢复战前状态弹回选人）②选人界面滚轮/方向键滚动（渐隐遮罩+滚动条，最后两张不再被底栏遮挡；底栏下移重排三行）③退出快捷键明示（选人 X 一步退出、战内 C 暂停后退出，HUD 与底栏双提示）
+- 技术要点：openPauseMenu 走 EngineCtrl 接口规避循环依赖、场景栈挂起实现零成本冻结、ensureVisible+指数平滑滚动

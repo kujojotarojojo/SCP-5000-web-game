@@ -16,6 +16,12 @@ import { OverworldScene } from './overworld';
 import { MenuScene } from './menu';
 import { DOC_COUNT } from './story';
 import { BossRushScene, rushAllClear } from './bossrush';
+import { RecordsScene, SettingsScene } from './records';
+import { buildEndingLines, EndLine } from './ending_text';
+import {
+  unlockAch, noteDeath, noteEnding, mergeRunTotals, updateAchToasts, achToasts,
+  registerAchToastHook, AchievementDef, ACHIEVEMENTS,
+} from './achieve';
 
 /* ============================================================
  * 标题场景
@@ -26,11 +32,21 @@ class TitleScene implements Scene {
   t = 0;
   opts: { id: string; label: string }[] = [];
   dust: { x: number; y: number; v: number; s: number }[] = [];
+  /* 构造时缓存（避免每帧读 localStorage） */
+  private badge = '';
+  private rushBadge = false;
+  private achCount = 0;
 
   constructor(private eng: Engine, private canContinue: boolean) {
     for (let i = 0; i < 40; i++) {
       this.dust.push({ x: rng() * W, y: rng() * H, v: 6 + rng() * 14, s: rng() < 0.3 ? 2 : 1 });
     }
+    const meta = readMeta();
+    if (meta.trueEnd) this.badge = '◆ 真相 · 已抵达 ◆';
+    else if (meta.endedA) this.badge = '◆ 结局A · 为什么 ◆';
+    else if (meta.endedB) this.badge = '◆ 结局B · 寂静 ◆';
+    this.rushBadge = rushAllClear();
+    this.achCount = meta.achievements?.length || 0;
   }
 
   update(dt: number) {
@@ -43,9 +59,13 @@ class TitleScene implements Scene {
       { id: 'new', label: G.docs.length > 0 || G.flags.suited ? '新的旅程' : '开始游戏' },
       ...(this.canContinue ? [{ id: 'continue', label: '继续 · 上次的记录' }] : []),
       { id: 'rush', label: '挑战 · BOSS RUSH' },
+      { id: 'records', label: '档案 · 记录' },
       { id: 'help', label: '操作说明' },
+      { id: 'settings', label: '系统设置' },
     ];
     const n = this.opts.length;
+    if (Input.pressed('left') && this.sel % 2 === 1) { this.sel--; sfx('menu'); }
+    if (Input.pressed('right') && this.sel % 2 === 0 && this.sel + 1 < n) { this.sel++; sfx('menu'); }
     if (Input.pressed('up')) { this.sel = (this.sel + n - 1) % n; sfx('menu'); }
     if (Input.pressed('down')) { this.sel = (this.sel + 1) % n; sfx('menu'); }
     if (Input.pressed('confirm')) {
@@ -63,6 +83,10 @@ class TitleScene implements Scene {
         }
       } else if (o.id === 'rush') {
         this.eng.push(new BossRushScene(this.eng, 'title'));
+      } else if (o.id === 'records') {
+        this.eng.push(new RecordsScene(this.eng));
+      } else if (o.id === 'settings') {
+        this.eng.push(new SettingsScene(this.eng));
       } else if (o.id === 'help') {
         this.eng.push(new HelpScene(this.eng));
       }
@@ -109,29 +133,32 @@ class TitleScene implements Scene {
     drawText(g, 'WHY?', W / 2 - 24, 158, '#3a4148', 13);
     drawRule(g, W / 2 + 32, 146, 118, '#4a3b1c');
 
-    // 通关徽记
-    const meta = readMeta();
-    let badge = '';
-    if (meta.trueEnd) badge = '◆ 真相 · 已抵达 ◆';
-    else if (meta.endedA) badge = '◆ 结局A · 为什么 ◆';
-    else if (meta.endedB) badge = '◆ 结局B · 寂静 ◆';
-    if (badge) drawText(g, badge, W / 2 - badge.length * 6.5, 296, PAL.cyan, 13);
+    // 通关徽记（构造时缓存）
+    if (this.badge) drawText(g, this.badge, W / 2 - this.badge.length * 6.5, 288, PAL.cyan, 13);
     // BOSS RUSH 全清徽章
-    if (rushAllClear()) {
+    if (this.rushBadge) {
       const rb = '◆ 收容协议 · 清缴完成 ◆';
-      drawText(g, rb, W / 2 - rb.length * 6, rushAllClear() && badge ? 314 : 296, PAL.yellow, 11, true);
+      drawText(g, rb, W / 2 - rb.length * 6, this.badge ? 306 : 288, PAL.yellow, 11, true);
+    }
+    // 成就进度角标
+    if (this.achCount > 0) {
+      const at = `◆ 成就 ${this.achCount}/${ACHIEVEMENTS.length}`;
+      drawText(g, at, W - at.length * 6.5 - 16, H - 60, '#5a6a76', 10);
     }
 
-    // 菜单
+    // 菜单（两列网格）
     this.opts.forEach((o, i) => {
-      const y = 336 + i * 34;
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const cx = W / 2 + (col === 0 ? -110 : 110);
+      const y = 330 + row * 36;
       const on = i === this.sel;
       if (on) {
-        const wBox = o.label.length * 16 + 52;
-        drawPanel(g, W / 2 - wBox / 2, y - 6, wBox, 28, { alpha: 0.4, border: PAL.suit, accent: 'none' });
-        drawText(g, '❤', W / 2 - wBox / 2 + 10, y + 1, PAL.soul, 14);
+        const wBox = o.label.length * 16 + 44;
+        drawPanel(g, cx - wBox / 2, y - 6, wBox, 28, { alpha: 0.4, border: PAL.suit, accent: 'none' });
+        drawText(g, '❤', cx - wBox / 2 + 8, y + 1, PAL.soul, 14);
       }
-      drawText(g, o.label, W / 2 - o.label.length * 8 + (on ? 8 : 0), y, on ? PAL.yellow : PAL.uiDim, 16, on);
+      drawText(g, o.label, cx - o.label.length * 8 + (on ? 6 : 0), y, on ? PAL.yellow : PAL.uiDim, 15, on);
     });
 
     drawText(g, '基于 SCP Foundation 世界观 · 原作：Tanhony · CC BY-SA 3.0', 60, H - 38, '#3f4750', 10);
@@ -301,7 +328,12 @@ const HELP_NOTES: [string, string][] = [
 
 class GameOverScene implements Scene {
   t = 0;
-  constructor(private eng: Engine) {}
+  constructor(private eng: Engine) {
+    // 死亡记账：周目计数 + 生涯累计（在读档还原 G 之前完成）
+    G.deaths = (G.deaths || 0) + 1;
+    noteDeath();
+    mergeRunTotals();
+  }
   update(dt: number) {
     this.t += dt;
     if (this.t > 1.2 && Input.pressed('confirm')) {
@@ -360,61 +392,18 @@ class GameOverScene implements Scene {
  * 结局
  * ============================================================ */
 
-interface EndLine { text: string; color?: string; big?: boolean; }
-
 class EndingScene implements Scene {
   t = 0;
   lines: EndLine[] = [];
   idx = 0;
-  phase: 'text' | 'credits' | 'done' = 'text';
+  phase: 'text' | 'credits' = 'text';
   creditsT = 0;
   isTrue = false;
 
   constructor(private eng: Engine, private id: 'A' | 'B') {
     this.isTrue = id === 'A' && G.docs.length >= DOC_COUNT;
-    if (id === 'A') this.buildA();
-    else this.buildB();
-  }
-
-  private buildA() {
-    this.lines = [
-      { text: '白。彻底的白。', color: PAL.ui, big: true },
-      { text: '055 与 579 在坑底相遇。"它存在过"与"它存在过"，相互抵消。' },
-      { text: '你没有听见爆炸。你听见的是静音——整个宇宙的静音。' },
-      { text: '然后，世界像一台重启的终端，一行一行地回来了：' },
-      { text: '2020年1月2日，特外站点-06。电网技师皮特罗·威尔逊在下班路上，忽然被一阵没有来由的悲伤击中。' },
-      { text: '他在更衣室坐了十分钟。然后回家，煮了汤，睡了个好觉。' },
-      { text: '第二天，全世界的人都做了同一个梦：一套黄色的护具，往一个深不见底的坑里跳。' },
-      { text: '没有人记得梦的结尾。', color: PAL.cyan },
-    ];
-    if (this.isTrue) {
-      this.lines.push(
-        { text: '那颗以痛苦为食的东西，连同"它存在过"这个事实，一起被抹掉了。', color: PAL.suit },
-        { text: '蜷缩在心智圈最底层的古老难民，在寂静里，重新舒展开身体。' },
-        { text: '在某个没有毁灭的世界，基金会回收了一套损毁的排斥护具。护具里有一具尸体——不属于任何时间线。' },
-        { text: '他们把它火化了，骨灰撒进大海。' },
-        { text: '没有人记得发生了什么。这大概就是最好的结局。', color: PAL.cyan },
-        { text: '为什么？——因为总得有人走到那一步。仅此而已。', color: PAL.suit, big: true },
-      );
-    } else {
-      this.lines.push(
-        { text: '（护具的存储器里，还剩一段无法读取的碎片。收集全部 21 篇档案，也许能拼出完整的真相。）', color: PAL.uiDim },
-      );
-    }
-    this.lines.push({ text: '—— 结局 A · 为什么 ——', color: PAL.suit, big: true });
-  }
-
-  private buildB() {
-    this.lines = [
-      { text: '你在坑边坐下。护具的能源读数一点点暗下去。', color: PAL.ui, big: false },
-      { text: '【排斥场：关闭。概念剥离：终止。】欢迎回来，皮特罗·威尔逊。你重新是一个人了。' },
-      { text: '你听见自己的心跳。很响。整个世界只剩下这一种声音。' },
-      { text: '风从坑里吹上来，带着很老很老的、不属于任何星球的气味。' },
-      { text: '那东西会继续吃。但痛苦会在某一刻，彻底结束。' },
-      { text: '你想，这大概就是他们说的仁慈。' },
-      { text: '为什么……', color: PAL.suit, big: true },
-      { text: '—— 结局 B · 寂静 ——', color: PAL.sanity, big: true },
-    ];
+    this.lines = buildEndingLines(id, this.isTrue);
+    this.phase = 'text';
   }
 
   update(dt: number) {
@@ -450,6 +439,9 @@ class EndingScene implements Scene {
     if (this.isTrue) meta.trueEnd = true;
     writeMeta(meta);
     G.flags['ended'] = this.id;
+    // 记录室：结局图鉴 + 成就 + 生涯累计
+    noteEnding(this.id, this.isTrue);
+    mergeRunTotals();
   }
 
   draw(g: CanvasRenderingContext2D) {
@@ -627,6 +619,7 @@ class NameScene implements Scene {
         if (this.sub === 'egg' || this.sub === 'warn') { this.sub = 'final'; this.eggT = 0; this.eggText = `「${this.name}」。就用这个名字吗？`; return; }
         if (this.sub === 'final') {
           G.flags.playerName = this.name;
+          unlockAch('ach_boot');
           this.eng.push(new DifficultyScene(this.eng));
           return;
         }
@@ -650,6 +643,7 @@ class NameScene implements Scene {
       this.eggText = egg.text;
       this.sub = egg.type === 'deny' ? 'deny' : (egg.type === 'warn' ? 'warn' : 'egg');
       this.eggT = 0;
+      unlockAch('ach_name_egg');
       if (egg.type === 'deny') sfxDeny();
       else sfx('save');
     } else {
@@ -878,6 +872,7 @@ export class Engine implements EngineCtrl {
     Input.attach();
     registerBlip(() => sfx('blip'));
     registerSfxHooks(() => sfx('menu'), () => sfx('deny'));
+    registerAchToastHook(() => sfx('lvup'));
 
     // 调试参数
     const params = new URLSearchParams(window.location.search);
@@ -906,13 +901,24 @@ export class Engine implements EngineCtrl {
     }
 
     // 主循环（开发者倍速：子步进 ×N，每帧最多 20 子步防卡顿螺旋）
+    let stateCheckT = 0;
     const loop = (t: number) => {
       const raw = clamp((t - this.last) / 1000, 0, 0.05);
       this.last = t;
+      // 失焦暂停：切后台时不推进游戏（剧情模式自动演出不会跳页）
+      if (document.hidden) {
+        Input.endFrame();
+        this.raf = requestAnimationFrame(loop);
+        return;
+      }
       const top = this.scenes[this.scenes.length - 1];
       if (top) {
         // 首次用户交互激活音频
         if (AudioSys.ensure()) { /* 音频可用 */ }
+        // 游玩时长：栈底为大世界时计入（覆盖战斗/菜单/插叙，旧实现只在 Overworld.update 里计、战斗全部漏计）
+        if (this.scenes[0] instanceof OverworldScene && raw > 0) {
+          G.playtime += raw * gameSpeed();
+        }
         const speed = gameSpeed();
         let remain = raw * speed;
         let guard = 0;
@@ -923,13 +929,41 @@ export class Engine implements EngineCtrl {
           remain -= step;
           guard++;
         }
+        // 状态型成就巡检（0.5s 一次）：精神归零 / 能量满载
+        stateCheckT += raw;
+        if (stateCheckT > 0.5 && this.scenes[0] instanceof OverworldScene) {
+          stateCheckT = 0;
+          if (G.sanity <= 0) unlockAch('ach_sanity0');
+          if (G.energy >= 100) unlockAch('ach_energy100');
+          if (G.flags.suited) unlockAch('ach_suit');
+        }
+        updateAchToasts(raw);
         this.ctx.clearRect(0, 0, W, H);
         top.draw(this.ctx);
+        this.drawAchToasts(this.ctx);
       }
       Input.endFrame();
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
+  }
+
+  /** 成就解锁横幅（右上角滑入） */
+  private drawAchToasts(g: CanvasRenderingContext2D) {
+    const list = achToasts();
+    for (const toast of list) {
+      const def: AchievementDef | undefined = ACHIEVEMENTS.find((a) => a.id === toast.id);
+      if (!def) continue;
+      const slide = toast.t < 0.35 ? toast.t / 0.35 : toast.t > 3.7 ? clamp((4.2 - toast.t) / 0.5, 0, 1) : 1;
+      const bw = 208, bh = 46;
+      const x = W - bw - 14 + (1 - slide) * (bw + 20);
+      const y = 14 + list.indexOf(toast) * (bh + 8);
+      g.globalAlpha = slide;
+      drawPanel(g, x, y, bw, bh, { alpha: 0.94, border: PAL.yellow, accent: 'none' });
+      drawText(g, '◆ 成就解锁', x + 12, y + 7, PAL.yellow, 10, true);
+      drawText(g, def.name, x + 12, y + 23, PAL.ui, 12, true);
+      g.globalAlpha = 1;
+    }
   }
 
   destroy() {
@@ -941,6 +975,15 @@ export class Engine implements EngineCtrl {
   push(s: Scene) { this.scenes.push(s); }
   pop() { this.scenes.pop(); }
   replace(s: Scene) { this.scenes.pop(); this.scenes.push(s); }
+  popScene(s: Scene) {
+    const i = this.scenes.lastIndexOf(s);
+    if (i >= 0) this.scenes.splice(i, 1);
+  }
+
+  /** 呼出暂停菜单（BOSS RUSH 战斗内：含"退出挑战"） */
+  openPauseMenu(onQuit: () => void) {
+    this.push(new MenuScene(this, { onQuit }));
+  }
 
   gameOver() {
     stopMusic();
@@ -958,6 +1001,8 @@ export class Engine implements EngineCtrl {
       CFG.devSpeed = 1;
       saveCfg();
     }
+    // 生涯累计：把本周目增量并入 meta（幂等）
+    if (this.scenes[0] instanceof OverworldScene) mergeRunTotals();
     stopMusic();
     playMusic('title');
     this.scenes = [new TitleScene(this, hasAnySave())];

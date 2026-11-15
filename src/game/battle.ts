@@ -15,6 +15,7 @@ import {
   SoulMode, SOUL_INFO,
 } from './enemies';
 import { ITEMS, applyItem, BattleOpts } from './story';
+import { unlockAch, noteEncounter, noteKill, noteSpare } from './achieve';
 
 export type BattleResult = 'kill' | 'spare' | 'flee' | 'survive';
 
@@ -105,9 +106,13 @@ export class BattleScene implements Scene {
   swapSprite: string | null = null;            // 招式换装精灵（096暴怒/682哗哮）
   atkBanner: { name: string; color: string; t: number } | null = null;  // 招式名模幅
   worldRot = 0;                                // 战场旋转角（渲染副本）
+  /* --- 图鉴/成就 --- */
+  damageTaken = 0;                             // 本场累计受击伤害（BOSS RUSH 无伤判定）
 
   constructor(public cfg: BattleConfig) {
     const opts = cfg.opts || {};
+    // 收容图鉴：遭遇记录
+    noteEncounter(cfg.enemies);
     for (const id of cfg.enemies) {
       const def = ENEMIES[id];
       if (!def) continue;
@@ -135,6 +140,8 @@ export class BattleScene implements Scene {
   update(dt: number) {
     this.pt += dt;
     this.tAll += dt;
+    // BOSS RUSH 挑战：C 键呼出暂停菜单（弹幕/计时随场景栈挂起自然冻结）
+    if (this.tryPause()) return;
     // 开发者倍速下的灵魂无敌帧不受加速影响（保持手感一致）
     // 命中停顿（全局冻结，营造打击感）
     if (this.hitstop > 0) {
@@ -1075,6 +1082,7 @@ export class BattleScene implements Scene {
             }
           }
           G.hp = Math.max(0, G.hp - dmg);
+          this.damageTaken += dmg;
           this.soulInv = 1.0;
           this.shake = 0.3;
           this.hitstop = 0.06;
@@ -1126,6 +1134,10 @@ export class BattleScene implements Scene {
     G.kills++;
     G.humanity = clamp(G.humanity - 8, 0, 100);
     changeSanitySafe(-4);
+    // 图鉴 & 成就
+    noteKill(e.def.id);
+    unlockAch('ach_kill1');
+    if (G.kills >= 30) unlockAch('ach_slayer');
     const ex = this.enemyX(this.enemies.indexOf(e));
     const ey = this.enemyY(e);
     this.particles.spawn(ex, ey - 40, 30, e.def.dust, 100, 3, 1.2, -30);
@@ -1140,6 +1152,9 @@ export class BattleScene implements Scene {
     G.spares++;
     G.humanity = clamp(G.humanity + 5, 0, 100);
     changeSanitySafe(3);
+    // 图鉴 & 成就
+    noteSpare(e.def.id);
+    unlockAch('ach_spare1');
     this.checkLv();
     sfx('spare');
     const ex = this.enemyX(this.enemies.indexOf(e));
@@ -1161,6 +1176,7 @@ export class BattleScene implements Scene {
       G.hp = clamp(G.hp + up, 0, G.maxhp);
       this.lvBanner = { t: 2.4, lv };
       sfx('lvup');
+      if (lv >= 5) unlockAch('ach_will5');
     }
   }
 
@@ -1188,6 +1204,9 @@ export class BattleScene implements Scene {
       G.spares++;
       G.humanity = clamp(G.humanity + 5, 0, 100);
       changeSanitySafe(3);
+      // 图鉴：存活战按饶恕计入
+      for (const e of this.enemies) noteSpare(e.def.id);
+      unlockAch('ach_spare1');
       this.checkLv();
     } else if (this.result === 'flee') {
       text = '你逃离了战斗。';
@@ -1195,6 +1214,10 @@ export class BattleScene implements Scene {
       text = e0?.def.onSpareText || '你赢得了战斗：没有流血。';
     } else {
       text = e0?.def.onKillText || '你赢了。周围安静了下来。';
+    }
+    // 成就：残血（≤3）赢下本场战斗
+    if (this.result !== 'flee' && this.damageTaken > 0 && G.hp > 0 && G.hp <= 3) {
+      unlockAch('ach_near_death');
     }
     this.typer.set(text);
     this.phase = 'result';
@@ -1253,6 +1276,20 @@ export class BattleScene implements Scene {
       const r = this.result || 'spare';
       this.cfg.onEnd(r);
     }
+  }
+
+  /* ---------------- 挑战暂停（BOSS RUSH） ---------------- */
+
+  /** 允许呼出暂停的阶段（结算/死亡动画流程中不响应） */
+  private static PAUSE_OK = new Set(['intro', 'menu', 'target', 'acts', 'items', 'mercy', 'enemyTurn', 'attackbar', 'attackAnim', 'text']);
+
+  private tryPause() {
+    if (!this.cfg.opts?.allowPause) return false;
+    if (!BattleScene.PAUSE_OK.has(this.phase)) return false;
+    if (!Input.pressed('menu') || !this.cfg.ctrl.openPauseMenu) return false;
+    sfx('confirm');
+    this.cfg.ctrl.openPauseMenu(this.cfg.opts?.onQuitBattle || (() => {}));
+    return true;
   }
 
   /* ---------------- 工具 ---------------- */
@@ -2389,6 +2426,13 @@ export class BattleScene implements Scene {
       if (gameSpeed() !== 1) {
         drawText(g, `≫×${gameSpeed()}`, chipX - 60, y + 5, PAL.suit, 11, true);
       }
+    }
+    // 挑战暂停提示（BOSS RUSH 专属）
+    if (this.cfg.opts?.allowPause) {
+      const dim = 0.55 + Math.sin(this.tAll * 2.4) * 0.25;
+      g.globalAlpha = dim;
+      drawText(g, 'C 暂停', 12, y + 5, PAL.uiDim, 10, true);
+      g.globalAlpha = 1;
     }
 
     // 四大按钮

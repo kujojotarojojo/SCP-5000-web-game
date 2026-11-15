@@ -15,6 +15,8 @@ export interface BattleOpts {
   noKill?: boolean;        // 无法杀死（被拉伸的人）
   surviveTurns?: number;   // 坚持N回合即胜
   resultFlag?: string;     // 结果写入 flags[resultFlag] = kill|spare|flee
+  allowPause?: boolean;    // 战斗中允许 C 键呼出暂停菜单（BOSS RUSH 挑战）
+  onQuitBattle?: () => void; // 暂停菜单"退出挑战"回调（恢复快照/弹回选人，由发起方提供）
 }
 
 export type Step =
@@ -99,7 +101,7 @@ export const ITEMS: Record<string, ItemDef> = {
 // 注册类别（addItem 依赖）
 for (const it of Object.values(ITEMS)) registerItemKind(it.id, it.kind);
 
-/* ---------------- 档案（17篇可收集 + 1篇隐藏真相） ---------------- */
+/* ---------------- 档案（21篇可收集 + 1篇隐藏真相） ---------------- */
 
 export interface DocDef {
   id: string;

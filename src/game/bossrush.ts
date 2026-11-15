@@ -12,6 +12,7 @@ import { SPR, drawSprite } from './sprites';
 import { sfx, playMusic } from './audio';
 import { ENEMIES } from './enemies';
 import { BattleScene, BattleResult } from './battle';
+import { unlockAch } from './achieve';
 
 /* ---------------- 挑战目标清单（按强度排序） ---------------- */
 
@@ -63,14 +64,20 @@ export function rushAllClear(): boolean {
 }
 
 /* ============================================================
- * 选 BOSS 场景（4×4 卡片网格）
+ * 选 BOSS 场景（4 列卡片网格 · 内容超出时滚轮/方向键滚动）
  * from: 'title' 标题入口 / 'dev' 开发者菜单入口
  * ============================================================ */
 
 const CARD_W = 138;
 const CARD_H = 88;
 const GRID_X0 = (W - 4 * CARD_W - 3 * 10) / 2;
-const GRID_Y0 = 118;
+const GRID_Y0 = 100;
+/** 内容视口（卡片滚动区域）：顶部分隔线之下，底栏之上 */
+const VIEW_TOP = 64;
+const VIEW_BOT = 412;
+/** 网格内容总底边（4 行）与最大滚动量 */
+const CONTENT_BOTTOM = GRID_Y0 + 4 * (CARD_H + 10) - 10 + 4;
+const MAX_SCROLL = Math.max(0, CONTENT_BOTTOM - VIEW_BOT);
 
 export class BossRushScene implements Scene {
   t = 0;
@@ -79,21 +86,33 @@ export class BossRushScene implements Scene {
   private resultToast: { text: string; color: string; t: number } | null = null;
   private gSnapshot: string = '';
   private lock = false;
+  /* readRush 缓存（避免每帧读 localStorage；结算后刷新） */
+  private store: RushStore = readRush();
+  /* 内容滚动（滚轮 / 方向键 ensureVisible，指数趋近平滑） */
+  private scrollY = 0;
+  private scrollTarget = 0;
 
   constructor(private ctrl: EngineCtrl, private from: 'title' | 'dev' = 'title') { playMusic('bossrush'); }
 
   update(dt: number) {
     this.t += dt;
+    // 滚动平滑趋近
+    this.scrollY += (this.scrollTarget - this.scrollY) * (1 - Math.exp(-14 * dt));
     if (this.resultToast) {
       this.resultToast.t += dt;
       if (this.resultToast.t > 2.6) this.resultToast = null;
     }
     if (this.lock) return;
+    // 鼠标滚轮滚动卡片区域
+    const wheel = Input.takeWheel();
+    if (wheel) {
+      this.scrollTarget = clamp(this.scrollTarget + wheel * 0.55, 0, MAX_SCROLL);
+    }
     const n = BOSSES.length;
-    if (Input.pressed('left')) { this.sel = (this.sel + n - 1) % n; sfx('menu'); }
-    if (Input.pressed('right')) { this.sel = (this.sel + 1) % n; sfx('menu'); }
-    if (Input.pressed('up')) { this.sel = (this.sel + n - 4) % n; sfx('menu'); }
-    if (Input.pressed('down')) { this.sel = (this.sel + 4) % n; sfx('menu'); }
+    if (Input.pressed('left')) { this.sel = (this.sel + n - 1) % n; sfx('menu'); this.ensureVisible(); }
+    if (Input.pressed('right')) { this.sel = (this.sel + 1) % n; sfx('menu'); this.ensureVisible(); }
+    if (Input.pressed('up')) { this.sel = (this.sel + n - 4) % n; sfx('menu'); this.ensureVisible(); }
+    if (Input.pressed('down')) { this.sel = (this.sel + 4) % n; sfx('menu'); this.ensureVisible(); }
     if (Input.pressed('cancel')) {
       sfx('cancel');
       if (this.from === 'dev') this.ctrl.pop();
@@ -104,6 +123,16 @@ export class BossRushScene implements Scene {
       }
     }
     if (Input.pressed('confirm')) this.startBattle();
+  }
+
+  /** 键盘换选后保证选中卡片在视口内 */
+  private ensureVisible() {
+    const row = Math.floor(this.sel / 4);
+    const yTop = GRID_Y0 + row * (CARD_H + 10);
+    const yBot = yTop + CARD_H;
+    if (yTop - this.scrollTarget < VIEW_TOP + 4) this.scrollTarget = yTop - VIEW_TOP - 4;
+    if (yBot - this.scrollTarget > VIEW_BOT - 4) this.scrollTarget = yBot - VIEW_BOT + 4;
+    this.scrollTarget = clamp(this.scrollTarget, 0, MAX_SCROLL);
   }
 
   /* ---------------- 开战 ---------------- */
@@ -132,6 +161,9 @@ export class BossRushScene implements Scene {
         noKill: !!b.survive,
         surviveTurns: b.survive,
         introText: `【收容协议 · ${b.name}】${b.sub}`,
+        // 挑战专属：C 键暂停菜单 + 退出挑战
+        allowPause: true,
+        onQuitBattle: () => this.abortBattle(b),
       },
       ctrl: this.ctrl,
       onEnd: (r) => this.finishBattle(b, r, false),
@@ -139,6 +171,18 @@ export class BossRushScene implements Scene {
     });
     this.battleRef = bs;
     this.ctrl.push(bs);
+  }
+
+  /** 暂停菜单"退出挑战"：恢复战前快照并弹回选人界面 */
+  private abortBattle(b: BossEntry) {
+    if (!this.battleRef) return;
+    try { setG(JSON.parse(this.gSnapshot)); } catch { /* ignore */ }
+    this.ctrl.popScene(this.battleRef as unknown as Scene);
+    this.battleRef = null;
+    this.lock = false;
+    playMusic('bossrush');
+    this.resultToast = { text: `挑战已中止：${b.name} —— 随时可以再来`, color: PAL.uiDim, t: 0 };
+    sfx('cancel');
   }
 
   private finishBattle(b: BossEntry, r: BattleResult, died: boolean) {
@@ -154,20 +198,22 @@ export class BossRushScene implements Scene {
       const bs = this.battleRef as any;
       const ms = bs ? Math.round((bs.tAll || 0) * 1000) : undefined;
       if (ms !== undefined && (!rec.bestMs || ms < rec.bestMs)) rec.bestMs = ms;
+      // 成就：初次清缴 / 迅速收容（<20s）/ 完美收容（无伤）
+      unlockAch('ach_rush1');
+      if (ms !== undefined && ms < 20000) unlockAch('ach_rush_fast');
+      if (bs && bs.damageTaken === 0) unlockAch('ach_rush_perfect');
+      // 成就：全部清缴
+      store[b.id] = rec;
+      if (BOSSES.every((x) => store[x.id]?.cleared)) unlockAch('ach_rush_all');
     }
     store[b.id] = rec;
     writeRush(store);
+    this.store = store;
     saveCfg();
     // 复位音乐（回到选人界面的挑战主题曲）
     playMusic('bossrush');
-    // 弹回本场景（战斗场景已由引擎按 onEnd 流程弹出/或仍在栈中——手动移除）
-    const eng = this.ctrl as any;
-    if (eng && eng.scenes) {
-      // 移除栈顶的战斗场景（若存在）
-      const stack = eng.scenes as Scene[];
-      const idx = stack.indexOf(this.battleRef as unknown as Scene);
-      if (idx >= 0) stack.splice(idx, 1);
-    }
+    // 弹回本场景（经引擎 popScene 安全移除战斗层）
+    this.ctrl.popScene(this.battleRef as unknown as Scene);
     this.battleRef = null;
     this.lock = false;
     const timeTxt = rec.bestMs ? ` · 最速 ${(rec.bestMs / 1000).toFixed(1)}s` : '';
@@ -188,25 +234,29 @@ export class BossRushScene implements Scene {
     g.globalAlpha = 1;
 
     drawText(g, '收容协议 · BOSS RUSH', W / 2 - 108, 16, PAL.suit, 19, true);
-    drawText(g, 'SITE 档案 · 14 个目标 · 击破全部目标以点亮「清缴完成」', W / 2 - 208, 44, PAL.uiDim, 11);
-    drawRule(g, 20, 62, W - 40, '#4a3b1c');
+    drawText(g, '14 个目标 · 击破全部目标以点亮「清缴完成」', W / 2 - 168, 44, PAL.uiDim, 11);
+    drawRule(g, 20, 60, W - 40, '#4a3b1c');
 
     // 进度
-    const store = readRush();
-    const cleared = BOSSES.filter((b) => store[b.id]?.cleared).length;
-    drawText(g, `已清缴 ${cleared}/${BOSSES.length}`, W - 130, 18, cleared === BOSSES.length ? PAL.yellow : PAL.cyan, 12, true);
+    const cleared = BOSSES.filter((b) => this.store[b.id]?.cleared).length;
+    drawText(g, `已清缴 ${cleared}/${BOSSES.length}`, W - 130, 14, cleared === BOSSES.length ? PAL.yellow : PAL.cyan, 12, true);
     if (cleared === BOSSES.length) {
-      drawText(g, '◆ 全部清缴 ◆', W - 132, 38, PAL.yellow, 10, true);
+      drawText(g, '◆ 全部清缴 ◆', W - 132, 34, PAL.yellow, 10, true);
     }
 
-    // 卡片网格
+    // ---- 卡片网格（滚动视口：clip + 平移，底栏不再遮挡最后两张） ----
+    g.save();
+    g.beginPath();
+    g.rect(0, VIEW_TOP, W, VIEW_BOT - VIEW_TOP);
+    g.clip();
+    g.translate(0, -Math.round(this.scrollY));
     BOSSES.forEach((b, i) => {
       const col = i % 4;
       const row = Math.floor(i / 4);
       const x = GRID_X0 + col * (CARD_W + 10);
       const y = GRID_Y0 + row * (CARD_H + 10);
       const on = i === this.sel;
-      const rec = store[b.id];
+      const rec = this.store[b.id];
 
       // 卡底
       drawPanel(g, x, y, CARD_W, CARD_H, {
@@ -241,21 +291,45 @@ export class BossRushScene implements Scene {
         drawText(g, '最终试炼', x + 26, y + 6, PAL.danger, 9, true);
       }
     });
+    g.restore();
+    // 视口上下渐隐遮罩（暗示可滚动）
+    const fadeT = 26;
+    const gradT = g.createLinearGradient(0, VIEW_TOP, 0, VIEW_TOP + fadeT);
+    gradT.addColorStop(0, 'rgba(2,3,4,0.85)');
+    gradT.addColorStop(1, 'rgba(2,3,4,0)');
+    g.fillStyle = gradT;
+    g.fillRect(0, VIEW_TOP, W, fadeT);
+    const gradB = g.createLinearGradient(0, VIEW_BOT - fadeT, 0, VIEW_BOT);
+    gradB.addColorStop(0, 'rgba(2,3,4,0)');
+    gradB.addColorStop(1, 'rgba(2,3,4,0.85)');
+    g.fillStyle = gradB;
+    g.fillRect(0, VIEW_BOT - fadeT, W, fadeT);
+    // 滚动指示（右侧细条）
+    if (MAX_SCROLL > 0) {
+      const trackY0 = VIEW_TOP + 6, trackH = VIEW_BOT - VIEW_TOP - 12;
+      const thumbH = Math.max(18, trackH * (VIEW_BOT - VIEW_TOP) / CONTENT_BOTTOM);
+      const thumbY = trackY0 + (trackH - thumbH) * (this.scrollY / MAX_SCROLL);
+      g.fillStyle = 'rgba(255,255,255,0.06)';
+      g.fillRect(W - 8, trackY0, 3, trackH);
+      g.fillStyle = this.scrollTarget > 0 && this.scrollTarget < MAX_SCROLL ? PAL.suit : '#3a434d';
+      g.fillRect(W - 8, thumbY, 3, thumbH);
+    }
 
-    // 底部信息栏：选中目标详情
+    // 底部信息栏：选中目标详情（下移让位给滚动区，不再遮挡卡片）
     const b = BOSSES[this.sel];
     if (b) {
       const def = ENEMIES[b.id];
-      drawPanel(g, 20, H - 66, W - 40, 54, { alpha: 0.92, border: b.final ? PAL.danger : PAL.suit, accent: 'none' });
-      drawText(g, b.name, 36, H - 58, b.final ? PAL.danger : PAL.suit, 14, true);
-      drawText(g, b.sub, 36 + b.name.length * 16 + 14, H - 57, PAL.uiDim, 11);
-      const rec = readRush()[b.id];
+      drawPanel(g, 20, 418, W - 40, 56, { alpha: 0.92, border: b.final ? PAL.danger : PAL.suit, accent: 'none' });
+      drawText(g, b.name, 36, 425, b.final ? PAL.danger : PAL.suit, 13, true);
+      drawText(g, b.sub, 40 + b.name.length * 15, 426, PAL.uiDim, 10);
+      const rec = this.store[b.id];
       const recTxt = rec?.cleared
-        ? `已清缴 · 最速 ${(rec.bestMs! / 1000).toFixed(1)}s · 尝试 ${rec.tries} 次`
+        ? `已清缴 · 最速 ${(rec.bestMs! / 1000).toFixed(1)}s · ${rec.tries} 次`
         : rec?.tries ? `未清缴 · 尝试 ${rec.tries} 次` : '未收容记录';
-      drawText(g, recTxt, W - 240, H - 58, rec?.cleared ? PAL.yellow : PAL.uiDim, 11);
-      const desc = (def?.checkText || '').slice(0, 46);
-      drawText(g, desc + ((def?.checkText || '').length > 46 ? '…' : ''), 36, H - 36, PAL.ui, 11);
+      drawText(g, recTxt, W - 20 - recTxt.length * 6, 426, rec?.cleared ? PAL.yellow : PAL.uiDim, 10);
+      const desc = (def?.checkText || '').slice(0, 52);
+      drawText(g, desc, 36, 443, PAL.ui, 10);
+      drawText(g, '↑↓←→ 选择 · Z 交战 · C 战斗中暂停 · X 退出挑战', 36, 458, PAL.uiDim, 9);
     }
 
     // 结果提示
@@ -263,12 +337,11 @@ export class BossRushScene implements Scene {
       const a = clamp(2.6 - this.resultToast.t, 0, 1);
       g.globalAlpha = Math.min(1, a * 2);
       const bw = this.resultToast.text.length * 13 + 40;
-      drawPanel(g, W / 2 - bw / 2, 78, bw, 30, { alpha: 0.95, border: this.resultToast.color, accent: 'none' });
-      drawText(g, this.resultToast.text, W / 2 - bw / 2 + 20, 86, this.resultToast.color, 13, true);
+      drawPanel(g, W / 2 - bw / 2, 70, bw, 30, { alpha: 0.95, border: this.resultToast.color, accent: 'none' });
+      drawText(g, this.resultToast.text, W / 2 - bw / 2 + 20, 78, this.resultToast.color, 13, true);
       g.globalAlpha = 1;
     }
 
-    drawText(g, '↑↓←→ 选择目标 · Z 交战 · X 返回', 20, H - 12, PAL.uiDim, 10);
     drawCRT(g, this.t);
   }
 

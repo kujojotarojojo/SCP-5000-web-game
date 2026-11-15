@@ -7,14 +7,15 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { mountGame, getEngine } from '@/game/engine';
-import { Input, KeyName } from '@/game/core';
+import { Input, KeyName, loadCfg, CFG, saveCfg } from '@/game/core';
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
   const [isTouch, setIsTouch] = useState(false);
-  const [forceVk, setForceVk] = useState(false);   // 桌面端虚拟按键开关
+  // 桌面端虚拟按键开关（偏好持久化到 CFG，刷新后保留）
+  const [forceVk, setForceVk] = useState(false);
   const [scale, setScale] = useState(1);
   const [fs, setFs] = useState(false);
   const [fsErr, setFsErr] = useState('');
@@ -24,7 +25,7 @@ export default function Home() {
     if (!canvas) return;
     canvas.width = 640;
     canvas.height = 480;
-    mountGame(canvas);
+    mountGame(canvas);   // boot 内已 loadCfg，CFG 就绪
 
     const compute = () => {
       const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -42,7 +43,10 @@ export default function Home() {
       setIsTouch(touch);
     };
     // 双 rAF：等 flex 布局完成后再测量
-    const raf = requestAnimationFrame(() => requestAnimationFrame(compute));
+    const raf = requestAnimationFrame(() => requestAnimationFrame(() => {
+      setForceVk(!!CFG.showVk);   // 恢复虚拟按键显示偏好（异步回调内 setState，避免级联渲染）
+      compute();
+    }));
     window.addEventListener('resize', compute);
     document.addEventListener('fullscreenchange', compute);
     return () => {
@@ -140,7 +144,12 @@ export default function Home() {
           <div className="flex shrink-0 items-center gap-2">
             <button
               className="rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-[11px] font-semibold text-zinc-400 transition-colors hover:border-cyan-700/60 hover:text-cyan-300"
-              onClick={() => setForceVk((v) => !v)}
+              onClick={() => setForceVk((v) => {
+                const nv = !v;
+                CFG.showVk = nv;
+                saveCfg();
+                return nv;
+              })}
             >{forceVk ? '关闭虚拟按键' : '虚拟按键'}</button>
             <button
               className="rounded-full border border-amber-800/50 bg-amber-950/30 px-3 py-1.5 text-[11px] font-semibold text-amber-400/90 transition-colors hover:border-amber-600 hover:text-amber-300"

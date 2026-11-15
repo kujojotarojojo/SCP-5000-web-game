@@ -221,10 +221,14 @@ export interface GameState {
   docs: string[];
   flags: Record<string, any>;
   kills: number; spares: number;
+  /** 本周目死亡次数（Game Over 场景计入） */
+  deaths: number;
   humanity: number;
   map: string; x: number; y: number; dir: 'up' | 'down' | 'left' | 'right';
   playtime: number;
   chapter: number;
+  /** 存档时间戳（ms）——读档时取手动/自动中较新者 */
+  savedAt?: number;
 }
 
 export function newGame(): GameState {
@@ -238,6 +242,7 @@ export function newGame(): GameState {
     docs: [],
     flags: {},
     kills: 0, spares: 0,
+    deaths: 0,
     humanity: 50,
     map: 's06_cafe', x: 19, y: 9, dir: 'left',
     playtime: 0, chapter: 0,
@@ -340,27 +345,51 @@ const META_KEY = 'scp5000_ut_meta_v2';
 
 export function saveGame(): boolean {
   try {
+    G.savedAt = Date.now();
     localStorage.setItem(SAVE_KEY, JSON.stringify(G));
     return true;
   } catch { return false; }
 }
 export function autoSave() {
-  try { localStorage.setItem(AUTO_KEY, JSON.stringify(G)); } catch { /* ignore */ }
-}
-export function loadSave(): GameState | null {
   try {
-    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(AUTO_KEY);
+    G.savedAt = Date.now();
+    localStorage.setItem(AUTO_KEY, JSON.stringify(G));
+  } catch { /* ignore */ }
+}
+function readSlot(key: string): GameState | null {
+  try {
+    const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as GameState) : null;
   } catch { return null; }
 }
-export function hasManualSave(): boolean {
-  try { return !!localStorage.getItem(SAVE_KEY); } catch { return false; }
+/** 读档：手动/自动槽都存在时按存档时间戳取较新者（防死亡回退到过旧的手动档） */
+export function loadSave(): GameState | null {
+  const a = readSlot(SAVE_KEY);
+  const b = readSlot(AUTO_KEY);
+  if (a && b) return (a.savedAt || 0) >= (b.savedAt || 0) ? a : b;
+  return a || b;
 }
 export function hasAnySave(): boolean {
   try { return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(AUTO_KEY)); } catch { return false; }
 }
 
-export interface Meta { endedA?: boolean; endedB?: boolean; trueEnd?: boolean; devMode?: boolean; }
+/** 跨周目档案（成就 / 图鉴 / 生涯统计）——由 achieve.ts 与 records.ts 读写 */
+export interface EnemyStat { enc?: number; kill?: number; spare?: number; }
+export interface Meta {
+  endedA?: boolean; endedB?: boolean; trueEnd?: boolean; devMode?: boolean;
+  /** 已解锁成就 id 列表 */
+  achievements?: string[];
+  /** 跨周目累计发现的档案 id */
+  docsFound?: string[];
+  /** 已达成的结局：'A' | 'B' | 'A_true' */
+  endingsSeen?: string[];
+  /** 收容图鉴：每敌人的遭遇/击杀/饶恕计数 */
+  enemyStats?: Record<string, EnemyStat>;
+  /** 生涯累计（每次游戏结束/存档时合并本周目增量） */
+  totals?: { deaths?: number; kills?: number; spares?: number; playtime?: number };
+  /** 本周目已合并进 totals 的快照（防重复计数） */
+  merged?: { kills?: number; spares?: number; playtime?: number };
+}
 export function readMeta(): Meta {
   try { return JSON.parse(localStorage.getItem(META_KEY) || '{}'); } catch { return {}; }
 }
@@ -370,7 +399,7 @@ export function writeMeta(m: Meta) {
 
 /* ---------------- 设置 ---------------- */
 
-export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; devSpeed?: number; }
+export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; devSpeed?: number; /** 桌面端虚拟按键显示偏好（page.tsx 外壳读取） */ showVk?: boolean; }
 export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true, weather: true, devSpeed: 1 };
 /** 当前游戏倍速（供 HUD 角标与引擎主循环使用） */
 export function gameSpeed(): number {
@@ -496,6 +525,11 @@ export interface EngineCtrl {
   replace(s: Scene): void;
   gameOver(): void;
   ending(id: 'A' | 'B'): void;
+  toTitle(): void;
+  /** 从场景栈中移除指定场景（供结算回调安全弹层） */
+  popScene(s: Scene): void;
+  /** 呼出暂停菜单（BOSS RUSH 战斗内：含"退出挑战"，onQuit 在菜单确认退出时回调） */
+  openPauseMenu?(onQuit: () => void): void;
 }
 
 /* ---------------- 通用：计时器 ---------------- */

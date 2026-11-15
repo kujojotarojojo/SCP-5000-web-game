@@ -15,12 +15,13 @@ import { playMusic, sfx, stopMusic, setWeatherAmb } from './audio';
 import { MapDef, EntityDef, NpcDef } from './maptypes';
 import { MAPS } from './maps';
 import { SCRIPTS, NOTES } from './scripts';
-import { Step, BattleOpts, ITEMS } from './story';
+import { Step, BattleOpts, ITEMS, DOC_COUNT } from './story';
 import { POOLS, ENEMIES } from './enemies';
 import { BattleScene } from './battle';
 import { makeInterlude } from './interlude';
 import { STORY_ROUTES } from './storymode';
 import { Weather, WeatherKind, MAP_WEATHER, weatherAmbOf } from './weather';
+import { noteDoc } from './achieve';
 
 type Dir = 'up' | 'down' | 'left' | 'right';
 const DIRV: Record<Dir, [number, number]> = {
@@ -314,7 +315,7 @@ export class OverworldScene implements Scene {
 
   update(dt: number) {
     this.time += dt;
-    G.playtime += dt;
+    // 游玩时长由引擎主循环统一累计（覆盖战斗/菜单/插叙——旧实现漏计战斗时间）
     // 天气：同步地图绑定与全局开关（菜单可实时切换）
     const wk: WeatherKind = CFG.weather ? (MAP_WEATHER[this.mapId] || 'clear') : 'clear';
     if (this.weather.kind !== wk) {
@@ -657,7 +658,7 @@ export class OverworldScene implements Scene {
     for (const n of this.map.npcs || []) {
       if (n.hideIf && G.flags[n.hideIf]) continue;
       if (n.showIf && !G.flags[n.showIf]) continue;
-      if (Math.abs(n.x - tx) <= 0 && Math.abs(n.y - ty) <= 0 || (Math.abs(n.x * TILE + TILE / 2 - this.px) < 30 && Math.abs(n.y * TILE + TILE / 2 - (this.py - 10)) < 34)) {
+      if ((n.x === tx && n.y === ty) || (Math.abs(n.x * TILE + TILE / 2 - this.px) < 30 && Math.abs(n.y * TILE + TILE / 2 - (this.py - 10)) < 34)) {
         if (n.script) { this.runScript(n.script); return; }
       }
     }
@@ -733,6 +734,7 @@ export class OverworldScene implements Scene {
       const id = token.slice(4);
       if (!hasDoc(id)) {
         addDoc(id);
+        noteDoc(id, DOC_COUNT);
         sfx('save');
         this.dialog.open(`* 档案已存入记录器：《${docTitle(id)}》。可以在菜单里随时阅读。`, '');
       } else {
@@ -1068,7 +1070,7 @@ export class OverworldScene implements Scene {
         case 'item': { addItem(st.id, st.n || 1); sfx('item'); break; }
         case 'take': { removeItem(st.id, st.n || 1); break; }
         case 'doc': {
-          if (!hasDoc(st.id)) { addDoc(st.id); sfx('save'); }
+          if (!hasDoc(st.id)) { addDoc(st.id); noteDoc(st.id, DOC_COUNT); sfx('save'); }
           break;
         }
         case 'hp': {
@@ -2076,7 +2078,7 @@ export class OverworldScene implements Scene {
 }
 
 /* 档案标题查询（延迟导入避免循环） */
-import { DOCS, DOC_COUNT } from './story';
+import { DOCS } from './story';
 function docTitle(id: string): string {
   return DOCS[id]?.title || id;
 }

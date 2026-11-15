@@ -63,3 +63,7 @@ scripts/qa_*.png
 
 # SSH access backup (NEVER commit — private key)
 .ssh-key-backup/
+
+# QA 测试截图（本轮 E2E 产物，不入库）
+scripts/r10_*.png
+scripts/r11_*.png

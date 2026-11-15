@@ -13,6 +13,7 @@ import { sfx, AudioSys } from './audio';
 import { ITEMS, DOCS, applyItem, DOC_COUNT } from './story';
 import { O5AuthScene, DevChapterScene, devFullRestore, devSupplies, devUnlockDocs, cycleSpeed, SPEED_STEPS } from './devmode';
 import { BossRushScene } from './bossrush';
+import { ACH_COUNT } from './achieve';
 
 type Tab = 'status' | 'items' | 'docs' | 'system' | 'dev';
 
@@ -42,14 +43,22 @@ export class MenuScene implements Scene {
   docScroll = 0;
   t = 0;
   private volHint = 0;
+  /* 挑战暂停模式：由 BOSS RUSH 战斗呼出；"返回标题"行变为"退出挑战" */
+  private pause?: { onQuit: () => void };
+  /* meta 缓存：每 0.5s 刷新一次（避免每帧读 localStorage） */
+  private metaCache = readMeta();
+  private metaT = 0;
 
-  constructor(private ctrl: EngineCtrl) {
+  constructor(private ctrl: EngineCtrl, pause?: { onQuit: () => void }) {
+    this.pause = pause;
     // 从 meta 恢复开发者模式标记（刷新后仍有效）
     if (readMeta().devMode) G.flags.devMode = true;
   }
 
   update(dt: number) {
     this.t += dt;
+    this.metaT += dt;
+    if (this.metaT > 0.5) { this.metaT = 0; this.metaCache = readMeta(); }
     if (this.volHint > 0) this.volHint -= dt;
     if (this.docView) { this.updateDocView(); return; }
 
@@ -139,10 +148,16 @@ export class MenuScene implements Scene {
           sfx('switch');
         }
         else if (this.sel === 6) {
-          // 返回标题（进度已自动保存于存档点）
           sfx('confirm');
-          this.ctrl.replace({ update: () => {}, draw: () => {} } as Scene);
-          window.location.reload();
+          if (this.pause) {
+            // 挑战暂停：退出挑战（恢复战前状态并弹回选人界面），再弹掉本菜单层
+            const onQuit = this.pause.onQuit;
+            this.ctrl.pop();
+            onQuit();
+          } else {
+            // 返回标题（进度已自动保存于存档点；走引擎流程，避免整页 reload 闪白）
+            this.ctrl.toTitle();
+          }
         } else if (this.sel === 7) {
           // 隐藏行：O5 身份验证（作弊码入口）
           sfx('confirm');
@@ -232,7 +247,8 @@ export class MenuScene implements Scene {
 
     // ---- 顶栏 ----
     drawText(g, 'SCP-5000 · 绝对排斥', 22, 16, PAL.suit, 14, true);
-    const meta = readMeta();
+    if (this.pause) drawText(g, '▸ 挑战暂停 · 战斗已冻结', 218, 17, PAL.cyan, 11, true);
+    const meta = this.metaCache;
     let badge = '';
     if (meta.trueEnd) badge = '◆ 真相';
     else if (meta.endedA) badge = '◆ 结局A';
@@ -255,7 +271,7 @@ export class MenuScene implements Scene {
       g.fillStyle = on ? (isDev ? 'rgba(255,217,61,0.16)' : 'rgba(216,164,58,0.14)') : 'rgba(255,255,255,0.03)';
       g.fillRect(x, 40, tabW, 30);
       if (on) {
-        g.strokeStyle = focus ? (isDev ? PAL.yellow : PAL.yellow) : (isDev ? PAL.yellow : PAL.suit);
+        g.strokeStyle = on && focus ? PAL.yellow : (isDev ? PAL.yellow : PAL.suit);
         g.lineWidth = focus ? 2 : 1;
         g.strokeRect(x + 0.5, 40.5, tabW - 1, 29);
         // 下沿亮条
@@ -307,6 +323,7 @@ export class MenuScene implements Scene {
 
     // 右侧：数据
     const diff = curDiff();
+    const meta = this.metaCache;
     const rows: [string, string][] = [
       [playerName(), `特外站点-06 · 电网技术员`],
       [`生命 ${G.hp}/${G.maxhp}`, `能量 ${Math.round(G.energy)}/100`],
@@ -314,6 +331,7 @@ export class MenuScene implements Scene {
       [`击杀 ${G.kills} · 饶恕 ${G.spares}`, `人性 ${Math.round(G.humanity)}`],
       [`档案 ${G.docs.length}/${DOC_COUNT}`, `旅途 ${fmtTime(G.playtime)}`],
       [`难度 ${diff.label}`, isStory() ? '剧情模式 · 自动演出中' : '手动游玩'],
+      [`死亡 ${G.deaths || 0} 次`, `成就 ${(meta.achievements || []).length}/${ACH_COUNT} 项`],
     ];
     let y = 112;
     for (const [a, b] of rows) {
@@ -326,8 +344,7 @@ export class MenuScene implements Scene {
     drawText(g, '关键道具', 220, y + 16, PAL.suit, 13, true);
     const keys = G.keyItems.map((k) => ITEMS[k]?.name || k);
     drawText(g, keys.length ? keys.join(' · ') : '（无）', 220, y + 36, PAL.ui, 12);
-    // 结局进度
-    const meta = readMeta();
+    // 结局进度（meta 已在上面读取）
     const endTxt = meta.trueEnd ? '真相 · 已抵达' : meta.endedA || meta.endedB ? '已通关' : '未通关';
     drawText(g, `记录：${endTxt}`, 220, y + 62, PAL.cyan, 12);
     // 人性提示
@@ -483,7 +500,9 @@ export class MenuScene implements Scene {
       { label: 'CRT 滤镜', text: CFG.crt ? '开' : '关' },
       { label: '天气效果', text: CFG.weather ? '开' : '关' },
       { label: '剧情模式（自动演出）', text: isStory() ? '开 · 对话与战斗自动运行' : '关' },
-      { label: '返回标题', text: '（进度保存于存档点）' },
+      this.pause
+        ? { label: '退出挑战', text: '（放弃本次挑战 · 恢复战前状态）' }
+        : { label: '返回标题', text: '（进度保存于存档点）' },
       { label: '· · · · · · · · · ·', text: '' },   // 隐藏入口：O5 身份验证
     ];
   }
