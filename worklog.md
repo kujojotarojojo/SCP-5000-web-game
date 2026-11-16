@@ -382,3 +382,23 @@ Work Log:
 Stage Summary:
 - 用户三项反馈全部解决：①BOSS 战内 C 键呼出完整暂停菜单（战斗冻结+状态/物品/系统可查+「退出挑战」恢复战前状态弹回选人）②选人界面滚轮/方向键滚动（渐隐遮罩+滚动条，最后两张不再被底栏遮挡；底栏下移重排三行）③退出快捷键明示（选人 X 一步退出、战内 C 暂停后退出，HUD 与底栏双提示）
 - 技术要点：openPauseMenu 走 EngineCtrl 接口规避循环依赖、场景栈挂起实现零成本冻结、ensureVisible+指数平滑滚动
+
+---
+Task ID: 18
+Agent: ZCode
+Task: 第十二轮：键位自定义 + PWA 离线支持与分享元数据 + 版本号单一来源（v1.1.0）
+
+Work Log:
+- 键位自定义系统（新文件 keybind.ts）：菜单·系统页新增「键位设置」行（9 行布局 spacing 36 收紧防溢出）→ KeybindScene——8 个动作列出键帽（↑↓ 选择，Z 进入监听「按下一个键」），监听任意 e.code（Input 新增 rawKeyListener 原始按键观察者，场景自行挂载/清理）；写入 CFG.keymap（action→e.code）并 saveCfg 持久化；冲突检测 codeOccupiedBy（主键+别名占用均拒绝，红闪+提示横幅「『J』已被【互动】占用」）；C 恢复默认键位；已自定义键帽青色高亮+「自定义」标签；done 提示模式忽略 confirm 键防"改键后提示一闪而过"（实测发现的边角 bug）
+- Input 映射升级（core.ts）：mapKey 先查 CFG.keymap 自定义（用户键优先），回退默认 KEY_MAP（e.code）与 KEY_BY_NAME（e.key，IME 兼容）；设计为「自定义仅替换主键，Enter/空格/WASD/方向键别名始终保留」——改错键不会失控；新增 PRIMARY_KEY_DEFAULT/KEY_ACTION_LABEL/keyDisplayName/primaryKeyOf/codeOccupiedBy 导出
+- 帮助页动态键位：有自定义时键位胶囊显示当前主键（如确认键显示 J）+ 青色提示行「当前为自定义键位（可调整/恢复默认）」，measure() 相应加高
+- PWA（新文件 manifest.webmanifest + sw.js + 3 图标）：gen_pwa_assets.py 程序化生成 icon-192/512/maskable-512（SCP 徽记，复用 favicon 几何参数）+ og.png 分享图（1200×630：徽记+金色标题+白色副题+青色卖点+网格纹理）；manifest（standalone/主题色/中文/三图标）；sw.js stale-while-revalidate 策略（导航请求网络优先回退缓存，静态资源缓存优先后台更新，版本化缓存名，install 缓存核心资源 allSettled 防阻塞）；page.tsx 仅生产环境注册（dev 不干扰 HMR）
+- 分享元数据（layout.tsx）：openGraph（og.png 1200×630/siteName/locale）+ twitter summary_large_image + manifest 链接 + appleWebApp + themeColor #0a0e13
+- 版本号单一来源（新文件 version.ts）：GAME_VERSION='v1.1.0'/GAME_TAGLINE，page.tsx 顶栏徽标与副题引用（原硬编码 v1.0）
+- E2E 实测（agent-browser，全程静音——用户要求测试时游戏静音，经 CFG music/sfx=0 持久化实现）：manifest/sw.js/og.png/icon-512 全部 200；页面 og:image/manifest/theme-color/twitter:card 元数据齐全；改键实测——键位设置将确认键改为 J（监听→写入→持久化 {"confirm":"KeyJ"}）→ 重启游戏按 J 推进开场对话剧本步 idx 4→5→6（自定义键完全生效）→ 冲突实测（上移绑 J 被拒+提示横幅+keymap 未污染）→ C 恢复默认 keymap 清空 ✓；系统页 9 行布局正常；顶栏版本号 v1.1.0 ✓
+- 修复（实测发现）：KeybindScene done 提示模式忽略 confirm——改键后新键立即触发 pressed('confirm') 导致提示瞬间关闭
+- 回归：tsc src/game+src/app 0 错误、eslint 0 错误；测试数据已清理（localStorage 复位）
+
+Stage Summary:
+- 交付物：v1.1.0——键位自定义（8 动作改键/冲突检测/恢复默认/帮助页动态显示，别名保留兼容）、PWA 离线可玩（manifest+SW+图标，网页版 zip 与在线托管均生效）、社交分享卡（OG/Twitter 元数据+程序化封面图）、版本号单一来源
+- 技术要点：rawKeyListener 原始按键观察者、自定义主键+别名保留的映射合并策略、SW 版本化缓存+导航网络优先、Pillow 复用徽记几何生成 PWA/OG 资产

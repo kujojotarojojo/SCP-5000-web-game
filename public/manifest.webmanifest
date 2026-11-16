@@ -1,0 +1,18 @@
+{
+  "name": "SCP-5000：绝对排斥 — 传说之下式像素 RPG",
+  "short_name": "SCP-5000",
+  "description": "以 SCP Foundation 世界观为背景的 Undertale 式网页 RPG：弹幕回合战斗 · 多结局叙事 · 全程可饶恕。基于 SCP-5000（Tanhony，CC BY-SA 3.0）。",
+  "id": "scp5000-web-game",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#04060a",
+  "theme_color": "#0a0e13",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

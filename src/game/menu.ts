@@ -14,6 +14,7 @@ import { ITEMS, DOCS, applyItem, DOC_COUNT } from './story';
 import { O5AuthScene, DevChapterScene, devFullRestore, devSupplies, devUnlockDocs, cycleSpeed, SPEED_STEPS } from './devmode';
 import { BossRushScene } from './bossrush';
 import { ACH_COUNT } from './achieve';
+import { KeybindScene } from './keybind';
 
 type Tab = 'status' | 'items' | 'docs' | 'system' | 'dev';
 
@@ -148,6 +149,10 @@ export class MenuScene implements Scene {
           sfx('switch');
         }
         else if (this.sel === 6) {
+          // 键位设置（自定义主键）
+          sfx('confirm');
+          this.ctrl.push(new KeybindScene(this.ctrl));
+        } else if (this.sel === 7) {
           sfx('confirm');
           if (this.pause) {
             // 挑战暂停：退出挑战（恢复战前状态并弹回选人界面），再弹掉本菜单层
@@ -158,7 +163,7 @@ export class MenuScene implements Scene {
             // 返回标题（进度已自动保存于存档点；走引擎流程，避免整页 reload 闪白）
             this.ctrl.toTitle();
           }
-        } else if (this.sel === 7) {
+        } else if (this.sel === 8) {
           // 隐藏行：O5 身份验证（作弊码入口）
           sfx('confirm');
           this.sel = -1;
@@ -177,7 +182,7 @@ export class MenuScene implements Scene {
   private rowCount(): number {
     if (this.tab === 'items') return Math.max(1, G.items.length);
     if (this.tab === 'docs') return Math.max(1, G.docs.length);
-    if (this.tab === 'system') return 8;
+    if (this.tab === 'system') return 9;
     if (this.tab === 'dev') return 8;
     return 0;
   }
@@ -443,7 +448,7 @@ export class MenuScene implements Scene {
   /* ---------------- 系统 ---------------- */
   private drawSystem(g: CanvasRenderingContext2D) {
     const rows = this.sysRows();
-    const spacing = rows.length > 7 ? 42 : 50;   // 8 行时收紧防溢出
+    const spacing = rows.length > 8 ? 36 : rows.length > 7 ? 42 : 50;   // 行数增多时收紧防溢出
     rows.forEach((r, i) => {
       const y = 108 + i * spacing;
       const on = i === this.sel;
@@ -500,6 +505,7 @@ export class MenuScene implements Scene {
       { label: 'CRT 滤镜', text: CFG.crt ? '开' : '关' },
       { label: '天气效果', text: CFG.weather ? '开' : '关' },
       { label: '剧情模式（自动演出）', text: isStory() ? '开 · 对话与战斗自动运行' : '关' },
+      { label: '键位设置', text: 'Z 改键 · 冲突检测 · 恢复默认' },
       this.pause
         ? { label: '退出挑战', text: '（放弃本次挑战 · 恢复战前状态）' }
         : { label: '返回标题', text: '（进度保存于存档点）' },

@@ -8,7 +8,9 @@ import {
   loadSave, hasAnySave, loadCfg, CFG, readMeta, writeMeta, Meta, saveCfg,
   registerBlip, registerSfxHooks, Timer, drawPanel, drawRule, drawCRT, wrapText,
   DIFFS, curDiff, isStory, playerName, sfxMenu, sfxDeny,
+  KeyName, keyDisplayName, primaryKeyOf,
 } from './core';
+import { KeybindScene, ACTIONS } from './keybind';
 import { initSprites, SPR, drawSprite } from './sprites';
 import { initTiles } from './tiles';
 import { sfx, playMusic, stopMusic, AudioSys } from './audio';
@@ -211,8 +213,9 @@ class HelpScene implements Scene {
 
   /** 计算内容总高度与最大滚动量 */
   private measure() {
-    // 按键区 7 行 ×27px（自 y=68 起）+ 分隔线 16px + 说明区行 ×21px
-    const keysH = 7 * 27;
+    // 按键区 7 行 ×27px（自 y=68 起，自定义键位时多一行提示）+ 分隔线 16px + 说明区行 ×21px
+    const extra = ACTIONS.some((a) => !!CFG.keymap?.[a]) ? 24 : 0;
+    const keysH = 7 * 27 + extra;
     const notesH = HELP_NOTES.length * 21;
     this.contentH = 68 + keysH + 16 + notesH + 12;
     // 视口：标题下沿(60) → 底部提示条上沿(452)
@@ -241,7 +244,7 @@ class HelpScene implements Scene {
     g.clip();
     g.translate(0, -s);
 
-    // 按键胶囊
+    // 按键胶囊（动态反映自定义键位；别名始终保留）
     const key = (x: number, y: number, label: string) => {
       const w = Math.max(34, label.length * 8 + 12);
       g.fillStyle = '#1a2027';
@@ -252,21 +255,37 @@ class HelpScene implements Scene {
       drawText(g, label, x + 6, y + 4, PAL.cyan, 11, true);
       return w;
     };
-    const rows: [string[], string][] = [
-      [['方向键', 'WASD'], '移动 · 战斗中移动灵魂 · 本页可滚动'],
-      [['Z', '回车', '空格'], '互动 · 对话 · 确认 · 攻击条停顿'],
-      [['X', 'Esc'], '取消 · 关闭'],
-      [['C', 'Ctrl'], '菜单（状态 / 物品 / 档案 / 系统）'],
-      [['按住 Shift'], '认知过滤（隐身潜行，耗能量）/ 战斗中：排斥冲刺'],
-      [['F'], '全屏切换（画面更大更清楚）'],
-      [['鼠标滚轮'], '滚动本页说明（方向键 ↑↓ 也可以）'],
-    ];
+    const moved = ACTIONS.some((a) => !!CFG.keymap?.[a]);
+    const pk = (a: KeyName) => keyDisplayName(primaryKeyOf(a));
+    const rows: [string[], string][] = moved
+      ? [
+          [['↑↓←→ / WASD'], '移动 · 战斗中移动灵魂 · 本页可滚动'],
+          [[pk('confirm'), '回车', '空格'], `互动 · 对话 · 确认 · 攻击条停顿（自定义：${pk('confirm')}）`],
+          [[pk('cancel'), 'Esc'], '取消 · 关闭（自定义：' + pk('cancel') + '）'],
+          [[pk('menu'), 'Ctrl'], '菜单（状态 / 物品 / 档案 / 系统 / 键位）'],
+          [[`按住 ${pk('filter')}`], '认知过滤（隐身潜行，耗能量）/ 战斗中：排斥冲刺'],
+          [['F'], '全屏切换（画面更大更清楚）'],
+          [['鼠标滚轮'], '滚动本页说明（方向键 ↑↓ 也可以）'],
+        ]
+      : [
+          [['方向键', 'WASD'], '移动 · 战斗中移动灵魂 · 本页可滚动'],
+          [['Z', '回车', '空格'], '互动 · 对话 · 确认 · 攻击条停顿'],
+          [['X', 'Esc'], '取消 · 关闭'],
+          [['C', 'Ctrl'], '菜单（状态 / 物品 / 档案 / 系统）'],
+          [['按住 Shift'], '认知过滤（隐身潜行，耗能量）/ 战斗中：排斥冲刺'],
+          [['F'], '全屏切换（画面更大更清楚）'],
+          [['鼠标滚轮'], '滚动本页说明（方向键 ↑↓ 也可以）'],
+        ];
     let y = 68;
     for (const [keys, desc] of rows) {
       let x = 46;
       for (const k of keys) x += key(x, y, k) + 6;
       drawText(g, desc, x + 8, y + 4, PAL.ui, 12);
       y += 27;
+    }
+    if (moved) {
+      drawText(g, '◈ 当前为自定义键位（菜单·系统页·键位设置可调整 / C 恢复默认）', 46, y + 2, PAL.cyan, 11);
+      y += 24;
     }
     drawRule(g, 46, y + 4, W - 92);
     y += 16;

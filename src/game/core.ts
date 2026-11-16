@@ -61,7 +61,60 @@ const KEY_BY_NAME: Record<string, KeyName> = {
 };
 
 function mapKey(e: KeyboardEvent): KeyName | undefined {
+  // 用户自定义键位优先（CFG.keymap: action → e.code，loadCfg 后生效）
+  const km = CFG.keymap;
+  if (km) {
+    for (const action of Object.keys(km) as KeyName[]) {
+      if (km[action] && km[action] === e.code) return action;
+    }
+  }
   return KEY_MAP[e.code || ''] || KEY_BY_NAME[(e.key || '').toLowerCase()] || undefined;
+}
+
+/* ---------------- 键位显示与自定义 ---------------- */
+
+/** 每个动作的默认主键（自定义后仅替换主键，Enter/空格/WASD 等别名保留作兼容回退） */
+export const PRIMARY_KEY_DEFAULT: Record<KeyName, string> = {
+  up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
+  confirm: 'KeyZ', cancel: 'KeyX', filter: 'ShiftLeft', menu: 'KeyC',
+};
+
+/** 动作中文名（键位设置界面用） */
+export const KEY_ACTION_LABEL: Record<KeyName, string> = {
+  up: '上移 / 灵魂上', down: '下移 / 灵魂下', left: '左移 / 灵魂左', right: '右移 / 灵魂右',
+  confirm: '互动 · 确认', cancel: '取消 · 关闭', filter: '认知过滤 / 冲刺', menu: '菜单',
+};
+
+/** e.code → 显示名 */
+export function keyDisplayName(code: string): string {
+  const m: Record<string, string> = {
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    Space: '空格', Enter: '回车', NumpadEnter: '回车', Escape: 'Esc',
+    ShiftLeft: '左Shift', ShiftRight: '右Shift',
+    ControlLeft: '左Ctrl', ControlRight: '右Ctrl',
+  };
+  if (m[code]) return m[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return '小键盘' + code.slice(6);
+  return code;
+}
+
+/** 某动作当前生效的主键 code（自定义优先，回退默认） */
+export function primaryKeyOf(action: KeyName): string {
+  return CFG.keymap?.[action] || PRIMARY_KEY_DEFAULT[action];
+}
+
+/** 该 code 是否已被其它动作占用（键位冲突检测；ownAction 自身除外） */
+export function codeOccupiedBy(code: string, ownAction?: KeyName): KeyName | null {
+  for (const action of Object.keys(PRIMARY_KEY_DEFAULT) as KeyName[]) {
+    if (action === ownAction) continue;
+    if (primaryKeyOf(action) === code) return action;
+  }
+  // 别名占用也提示（如 Space/Enter/WASD）
+  const alias = KEY_MAP[code];
+  if (alias && alias !== ownAction) return alias;
+  return null;
 }
 
 class InputSys {
@@ -70,6 +123,8 @@ class InputSys {
   private releasedQ = new Set<KeyName>();
   anyKeyPressed = false;
   private attached = false;
+  /** 原始按键观察者（键位设置等需要任意 e.code 的场景自行挂载/清理） */
+  rawKeyListener: ((e: KeyboardEvent) => void) | null = null;
 
   private kd = (e: KeyboardEvent) => {
     const k = mapKey(e);
@@ -80,6 +135,7 @@ class InputSys {
       this.held.add(k);
     }
   };
+  private kdRaw = (e: KeyboardEvent) => { this.rawKeyListener?.(e); };
   private ku = (e: KeyboardEvent) => {
     const k = mapKey(e);
     if (k) {
@@ -103,6 +159,7 @@ class InputSys {
     this.attached = true;
     // 捕获阶段监听，优先于页面其它处理器；e.key 回退兼容 IME 场景
     window.addEventListener('keydown', this.kd, { capture: true });
+    window.addEventListener('keydown', this.kdRaw, { capture: true });
     window.addEventListener('keyup', this.ku, { capture: true });
     window.addEventListener('blur', this.blur);
     document.addEventListener('keydown', this.kd, { capture: true });
@@ -113,7 +170,9 @@ class InputSys {
   destroy() {
     if (!this.attached) return;
     this.attached = false;
+    this.rawKeyListener = null;
     window.removeEventListener('keydown', this.kd, { capture: true } as any);
+    window.removeEventListener('keydown', this.kdRaw, { capture: true } as any);
     window.removeEventListener('keyup', this.ku, { capture: true } as any);
     window.removeEventListener('blur', this.blur);
     document.removeEventListener('keydown', this.kd, { capture: true } as any);
@@ -399,7 +458,13 @@ export function writeMeta(m: Meta) {
 
 /* ---------------- 设置 ---------------- */
 
-export interface Settings { music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; devSpeed?: number; /** 桌面端虚拟按键显示偏好（page.tsx 外壳读取） */ showVk?: boolean; }
+export interface Settings {
+  music: number; sfx: number; textSpeed: number; crt: boolean; weather: boolean; devSpeed?: number;
+  /** 桌面端虚拟按键显示偏好（page.tsx 外壳读取） */
+  showVk?: boolean;
+  /** 自定义键位（action → e.code 主键；未设动作用默认，别名保留兼容） */
+  keymap?: Partial<Record<KeyName, string>>;
+}
 export let CFG: Settings = { music: 0.7, sfx: 0.8, textSpeed: 1, crt: true, weather: true, devSpeed: 1 };
 /** 当前游戏倍速（供 HUD 角标与引擎主循环使用） */
 export function gameSpeed(): number {

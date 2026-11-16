@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { mountGame, getEngine } from '@/game/engine';
 import { Input, KeyName, loadCfg, CFG, saveCfg } from '@/game/core';
+import { GAME_VERSION, GAME_TAGLINE } from '@/game/version';
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -47,12 +48,16 @@ export default function Home() {
       setForceVk(!!CFG.showVk);   // 恢复虚拟按键显示偏好（异步回调内 setState，避免级联渲染）
       compute();
     }));
+    // PWA：生产环境注册 Service Worker（离线可玩；开发模式跳过以免干扰 HMR）
+    if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* ignore */ });
+    }
     window.addEventListener('resize', compute);
     document.addEventListener('fullscreenchange', compute);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', compute);
-      document.removeEventListener('fullscreenchange', compute);
+      window.removeEventListener('fullscreenchange', compute);
       getEngine()?.destroy();
     };
   }, []);
@@ -132,11 +137,11 @@ export default function Home() {
                   绝对排斥
                 </span>
                 <span className="hidden rounded border border-zinc-800 bg-zinc-900/60 px-1.5 py-px text-[9px] font-bold tracking-widest text-zinc-500 md:inline">
-                  v1.0
+                  {GAME_VERSION}
                 </span>
               </span>
               <span className="hidden text-[10px] tracking-[0.22em] text-zinc-600 sm:block">
-                WHY DID YOU DO IT?
+                {GAME_TAGLINE}
               </span>
             </div>
           </div>
